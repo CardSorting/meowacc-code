@@ -1,6 +1,6 @@
 {
   "name": "heav3ns-micro",
-  "version": "1.1.52",
+  "version": "1.1.53",
   "description": "Hyper-Compressed Rust Micro Agent Runtime with Joyzoning spatial sovereignty and Diátaxis documentation governance",
   "type": "module",
   "main": "./bin/heav3ns-micro.mjs",

@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "heav3ns-micro"
-version = "1.1.52"
+version = "1.1.53"
 dependencies = [
  "anyhow",
  "flate2",

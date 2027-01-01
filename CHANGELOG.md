@@ -7,6 +7,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.1.53] - 2027-01-01
+
+### Hardening & Release Engineering
+- **Public Exposure Firewall & Sovereign Publisher**: Added fail-closed public surface verification (`bin/verify-public-surface.mjs`), pre-push public-remote protection (`.githooks/pre-push`), and deterministic release publishing (`bin/publish-public.mjs`) enforcing zero personal paths or internal operational leaks across source, config, and documentation.
+- **Portable Native Test Hygiene**: Replaced hardcoded local workspace test path in `src/infrastructure/macos_ax_native.rs` with `std::env::temp_dir()` for clean cross-machine test portability.
+- **macOS Native App**: Bundled `heav3ns-micro v1.1.53` inside Developer-ID-signed `MEOWACC.app v16.5.52` (build `1702`).
+
+---
+
 ## [1.1.52] - 2027-01-01
 
 ### Added & Improved

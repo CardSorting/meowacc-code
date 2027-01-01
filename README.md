@@ -15,7 +15,7 @@
 
 ### A Sovereign Agent Cockpit by **HEAV3NS** — Experimental Media Lab • `$0` Forever in VS Code & CLI • 0% Token Markup
 
-[![Release](https://img.shields.io/badge/Release-v1.1.52-0969da.svg?style=flat-square)](Cargo.toml)
+[![Release](https://img.shields.io/badge/Release-v1.1.53-0969da.svg?style=flat-square)](Cargo.toml)
 [![Verified Tests](https://img.shields.io/badge/Verified_Tests-724_Rust_%2B_462_Swift-2ea44f.svg?style=flat-square)](#-what-you-actually-feel-verified-speed--safety)
 [![Architecture](https://img.shields.io/badge/Architecture-5--Zone_Sovereign-22d3ee.svg?style=flat-square)](#-for-maintainers-clean-architecture-in-5-minutes)
 [![Token Markup](https://img.shields.io/badge/Token_Markup-0%25_Forever-ec4899.svg?style=flat-square)](#-two-doors-one-engine-built-for-developers-teams--stakeholders)
