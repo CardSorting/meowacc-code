@@ -1,0 +1,56 @@
+{
+  "name": "heav3ns-micro",
+  "version": "1.1.52",
+  "description": "Hyper-Compressed Rust Micro Agent Runtime with Joyzoning spatial sovereignty and Diátaxis documentation governance",
+  "type": "module",
+  "main": "./bin/heav3ns-micro.mjs",
+  "bin": {
+    "heav3ns-micro": "bin/heav3ns-micro.mjs"
+  },
+  "files": [
+    "bin/heav3ns-micro.mjs",
+    "bin/install.sh",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CardSorting/HEAV3NS-MICRO.git"
+  },
+  "homepage": "https://github.com/CardSorting/HEAV3NS-MICRO#readme",
+  "bugs": {
+    "url": "https://github.com/CardSorting/HEAV3NS-MICRO/issues"
+  },
+  "scripts": {
+    "arch:verify": "node bin/meow-joy.mjs arch baseline .",
+    "bench": "node bin/bench-suite.mjs",
+    "docs:check": "node bin/meow-joy.mjs docs-check . && node bin/docs-check.mjs && node bin/verify-public-surface.mjs",
+    "doctor": "node bin/meow-joy.mjs doctor .",
+    "joy-check": "node bin/meow-joy.mjs check . --rot --theme zenith",
+    "public:check": "node bin/verify-public-surface.mjs",
+    "publish:public:dry": "node bin/publish-public.mjs --mode squash-release --dry-run",
+    "publish:scrub:dry": "node bin/publish-public.mjs --mode scrub-history --dry-run",
+    "release:app": "node bin/release-app.mjs",
+    "release:dmg": "node bin/release-app.mjs --dmg --zip",
+    "roll:status": "node bin/auto-roll.mjs",
+    "roll:strict": "node bin/auto-roll.mjs --strict",
+    "soak": "node bin/soak-bench.mjs",
+    "test": "cargo test",
+    "trust:scan": "node bin/meow-joy.mjs trust scan . --mode full-audit --fail-on high",
+    "verify": "node bin/verify.mjs"
+  },
+  "keywords": [
+    "meow-joy",
+    "heav3ns-micro",
+    "rust",
+    "agent-runtime",
+    "joyzoning",
+    "diataxis",
+    "madr"
+  ],
+  "author": "HEAV3NS Team",
+  "license": "Apache-2.0"
+}

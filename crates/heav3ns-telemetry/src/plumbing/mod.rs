@@ -1,0 +1,37 @@
+// [LAYER: PLUMBING]
+//! Pure stateless plumbing primitives for `heav3ns-telemetry` (0% I/O, zero cross-zone imports).
+
+pub mod buffer_pool;
+pub mod codec_decode;
+pub mod crypto_hash;
+pub mod encoded_secret_scanner;
+pub mod entropy_salt;
+pub mod grpo_math;
+pub mod host_path_redactor;
+pub mod internal_host_redactor;
+pub mod io_loop_guard;
+pub mod json_shape_projector;
+pub mod local_model_math;
+pub mod match_types;
+pub mod path_and_shape;
+pub mod pii_bank;
+pub mod pii_contact;
+pub mod pii_detectors;
+pub mod pii_email;
+pub mod pii_financial;
+pub mod pii_network;
+pub mod pii_phone_label;
+pub mod pii_ssn_card;
+pub mod privacy_math;
+pub mod query_secret_scanner;
+pub mod rlm_tree_graph;
+pub mod secret_detectors;
+pub mod secret_patterns;
+pub mod storage_backpressure;
+pub mod storage_latency;
+pub mod storage_pressure;
+pub mod text_compaction;
+pub mod topology_path_aliaser;
+pub mod trace_compression;
+pub mod trajectory_math;
+pub mod zero_width;

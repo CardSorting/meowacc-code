@@ -1,0 +1,86 @@
+# [LAYER: INFRASTRUCTURE]
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "i18n/**"
+      - "LICENSE"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "i18n/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Lane 1: Sub-minute architectural sovereignty & documentation gate (zero Rust wait)
+  architecture-and-docs:
+    name: Joyzoning & Docs Sovereignty
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run Documentation Sovereignty check
+        run: node bin/docs-check.mjs
+      - name: Run Public Surface Exposure check
+        run: node bin/verify-public-surface.mjs
+      - name: Run Joyzoning strict architectural audit
+        run: npx -y heav3ns-joy@1.0.0 check . --theme strict --format github
+
+  # Lane 2: Fast pure-logic & design/editorial unit tests (immediate signal)
+  fast-unit-lane:
+    name: Fast Unit Lane (Plumbing, Domain, Design & Editorial)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run fast stateless & editorial/design suites
+        run: |
+          cargo test --lib plumbing:: --quiet
+          cargo test --lib domain:: --quiet
+          cargo test --lib heav3ns_pass_tool --quiet
+          cargo test --lib editorial_audit_tool --quiet
+
+  # Lane 3: Full library & integration test suite (bounded concurrency prevents OS/socket flakes)
+  full-lib-tests:
+    name: Full Rust Library Test Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run full Rust library tests
+        run: cargo test --lib --quiet -- --test-threads=8
+
+  # Lane 4: Parallel release build + Flight Test + Smoke verification
+  release-flight-smoke:
+    name: Release Build, Flight Suite & Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binary & run Flight Test + Smoke verification
+        run: |
+          cargo build --release
+          ./target/release/heav3ns-micro --flight
+          ./target/release/heav3ns-micro --smoke

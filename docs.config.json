@@ -1,0 +1,95 @@
+{
+  "requiredDocs": [
+    "README.md", "AGENTS.md", "SOUL.md", "VALIDATION_REPORT.md", "doc.md", "ROADMAP.md",
+    "docs/README.md", "docs/DOCS_GUIDE.md", "docs/AGENT_STACK.md", "docs/PORTABLE_TRINITY.md",
+    "docs/PROJECT_MAP.md", "docs/CODE_TO_DOC_MAP.md", "docs/CONSTITUTION.md", "docs/CODEBASE_STANDARDS.md",
+    "docs/MAINTAINER.md", "docs/GETTING_STARTED.md", "docs/GLOSSARY.md", "docs/CI_INTEGRATION.md",
+    "docs/PROPAGATION.md", "docs/OPERATIONS.md", "docs/RELEASING.md", "docs/SECURITY_BEST_PRACTICES.md",
+    "docs/architecture/current.md", "docs/papers/README.md", "docs/papers/ascendant-intelligence.md",
+    "docs/papers/companion-brief.md", "docs/papers/philosophy.md", "docs/papers/whitepaper.md",
+    "docs/api/README.md", "docs/api/public-api.md", "docs/api/cli.md", "docs/api/errors.md",
+    "docs/adr/README.md", "docs/adr/0000-adr-template.md",
+    "docs/adr/0001-five-canonical-zones-and-geographic-alignment.md",
+    "docs/adr/0002-arena-allocator-and-o1-tick-rewind.md",
+    "docs/adr/0003-self-healing-tool-call-parser.md",
+    "docs/adr/0004-two-phase-vfs-staging-and-transaction-journal.md",
+    "docs/adr/0005-dag-wave-scheduler-concurrency.md",
+    "docs/adr/0006-stdio-jsonl-and-flight-test-harness.md",
+    "docs/adr/0007-contractual-sovereignty-and-i-interfaces.md",
+    "docs/adr/0008-secret-redaction-and-security-policy.md",
+    "docs/adr/0009-diataxis-documentation-and-knowledge-governance.md",
+    "docs/adr/0010-native-desktop-integration-and-rpc-protocol.md",
+    "docs/adr/0011-sovereign-intelligence-and-spatial-computer-use.md",
+    "docs/adr/0012-lean-system-prompt-and-kv-cache-prefix-determinism.md",
+    "docs/adr/0013-shell-command-defenses-and-pipeline-sanitization.md",
+    "docs/playbooks/README.md", "docs/playbooks/architectural-violation-remediation.md",
+    "docs/playbooks/arena-exhaustion-and-oom-triage.md",
+    "docs/playbooks/flight-test-failures-and-parser-desync.md",
+    "docs/playbooks/vfs-commit-conflict-and-journal-rollback.md",
+    "docs/playbooks/secret-leakage-and-security-interdiction.md",
+    "docs/playbooks/desktop-ipc-and-unconfirmed-submission-recovery.md",
+    "docs/wiki/README.md", "docs/wiki/mental-models.md", "docs/wiki/rust-substrate-architecture.md",
+    "docs/wiki/tool-system-and-execution-wavefront.md", "docs/wiki/metrics-and-memory-encyclopedia.md",
+    "docs/postmortems/README.md", "docs/postmortems/0000-postmortem-template.md",
+    "docs/postmortems/PM-001-arena-allocator-oom-on-unbounded-streaming-tokens.md",
+    "docs/postmortems/PM-002-vfs-disk-baseline-mismatch-and-clobbered-writes.md",
+    "docs/postmortems/PM-003-streaming-json-parser-deadlock-on-escaped-delimiters.md",
+    "docs/postmortems/PM-004-unredacted-bearer-tokens-in-tool-call-arguments.md",
+    "docs/postmortems/PM-005-wave-scheduler-circular-dependency-deadlock.md",
+    "docs/kb/README.md", "docs/kb/knowledge-handling-architecture.md",
+    "docs/kb/symptom-diagnosis-matrix.md", "docs/kb/faq-and-edge-cases.md"
+  ],
+  "requiredDocsReadmeSections": [
+    "## At a glance",
+    "## Project configuration",
+    "## Reading paths by audience",
+    "## Where to document what",
+    "## Release & policy",
+    "## Local development",
+    "## Principles"
+  ],
+  "requiredDocsReadmeLinks": [
+    "AGENT_STACK.md", "PORTABLE_TRINITY.md", "GETTING_STARTED.md", "OPERATIONS.md",
+    "MAINTAINER.md", "PROJECT_MAP.md", "CODE_TO_DOC_MAP.md", "papers/companion-brief.md",
+    "papers/philosophy.md", "papers/whitepaper.md", "adr/README.md", "playbooks/README.md",
+    "wiki/README.md", "postmortems/README.md", "kb/README.md"
+  ],
+  "requireMermaidInDocsReadme": true,
+  "taxonomyRules": [
+    {
+      "prefix": "docs/adr/",
+      "hub": "docs/adr/README.md",
+      "key": "adrs",
+      "skip": ["README.md", "0000-adr-template.md"],
+      "sections": ["## Status", "## Context", "## Decision", "## Consequences", "## Verification"]
+    },
+    {
+      "prefix": "docs/playbooks/",
+      "hub": "docs/playbooks/README.md",
+      "key": "playbooks",
+      "skip": ["README.md"],
+      "sections": ["## Triage at a glance", "## Remediation steps", "## Verification"]
+    },
+    {
+      "prefix": "docs/wiki/",
+      "hub": "docs/wiki/README.md",
+      "key": "wikiPages",
+      "skip": ["README.md"],
+      "sections": []
+    },
+    {
+      "prefix": "docs/postmortems/",
+      "hub": "docs/postmortems/README.md",
+      "key": "postmortems",
+      "skip": ["README.md", "0000-postmortem-template.md"],
+      "sections": ["## Summary", "## Root cause", "## Action items", "## Lessons learned"]
+    },
+    {
+      "prefix": "docs/kb/",
+      "hub": "docs/kb/README.md",
+      "key": "kbArticles",
+      "skip": ["README.md"],
+      "sections": []
+    }
+  ]
+}

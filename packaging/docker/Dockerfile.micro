@@ -1,0 +1,24 @@
+# [LAYER: UI]
+# Multi-stage static musl forward-deployment image for extreme compute/memory-constrained
+# environments (`heav3ns-edge`: < 1.5 MB static binary, < 4 MB RSS, FROM scratch).
+#
+# Build:
+#   docker build -f packaging/docker/Dockerfile.micro -t heav3ns-edge:micro .
+# Run probe:
+#   docker run --rm heav3ns-edge:micro --headless-probe
+
+FROM rust:1.88-alpine AS builder
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+COPY crates/heav3ns-edge ./crates/heav3ns-edge
+RUN cargo build \
+      --manifest-path crates/heav3ns-edge/Cargo.toml \
+      --release \
+      --target $(uname -m)-unknown-linux-musl \
+ && cp crates/heav3ns-edge/target/$(uname -m)-unknown-linux-musl/release/heav3ns-edge /heav3ns-edge
+
+FROM scratch
+COPY --from=builder /heav3ns-edge /heav3ns-edge
+USER 65532:65532
+ENTRYPOINT ["/heav3ns-edge"]
+CMD ["--headless-probe"]

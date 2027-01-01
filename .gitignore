@@ -1,0 +1,177 @@
+# ==============================================================================
+# Build, Runtime & Local Tooling State
+# ==============================================================================
+/target
+crates/*/target/
+native/.build/
+node_modules/
+dist/
+build/
+coverage/
+/.lumi
+/.heav3ns
+/.dietcode
+/.joy-state
+/.broccolidb
+.meow-sweep-trash-*
+.heav3ns-sweep-trash-*
+.meow-joy-archive/**/.archive.lock
+joyzoning.sarif
+*.sarif
+*.log
+*.tmp
+*.swp
+.DS_Store
+scratch/
+scripts/_*
+
+# ==============================================================================
+# Cloudflare, Credentials & Secrets Hardening
+# ==============================================================================
+.wrangler/
+**/.wrangler/
+.mf/
+**/.mf/
+.dev.vars
+.dev.vars.*
+**/.dev.vars
+**/.dev.vars.*
+!.dev.vars.example
+wrangler.local.*
+wrangler.*.local.*
+wrangler.secrets*
+wrangler-secrets*
+wrangler-account.json
+.cloudflared/
+**/.cloudflared/
+cloudflared*.log
+cloudflare.ini
+r2-credentials*
+*.d1.sql
+d1-export*.sql
+.env
+.env.*
+*.env
+!.env.example
+!.env.template
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+*.secret
+*.secrets
+credentials.json
+*-credentials.json
+
+# ==============================================================================
+# Internal Team Vault (Unmasked Docs, Methodologies & Specs — Local Only)
+# ==============================================================================
+/.internal/
+**/.internal/
+
+# ==============================================================================
+# Internal Agent Methodologies, Skills & Local IDE/Editor Configs
+# (Anchored at repo root so compile-time embedded crate bundles stay intact.)
+# ==============================================================================
+/.agents/
+/.claude/
+/.cursor/
+/.clinerules/
+/.gemini/
+/.windsurf/
+/.vscode/
+/.mcp.json
+/.joy/
+/.ruby-lsp/
+/CLAUDE.md
+/GEMINI.md
+/native/.impeccable/
+/souls/
+/skills/adversarial-auditor/
+/skills/computer-use-operator/
+/skills/performance-auditor/
+
+# ==============================================================================
+# Internal Forensic Commissions, Evidence, Raw Specs, PR Drafts & Raw Media
+# ==============================================================================
+/REPORT-*.md
+/acp.md
+/arbiter.md
+/use-*.md
+/evidence/
+/reap-case-study/
+/public-relations/
+/media/
+/spec/meow96-*
+/crates/meow-joy/docs/
+/crates/meow-joy/PRESSURE-COOKER.MD
+
+# ==============================================================================
+# Public Documentation Exposure Firewall
+# (Prevents internal implementation recipes, hardening passes, handoff dockets,
+#  commercial/monetization playbooks, and proprietary methodology dossiers from
+#  ever being committed to the public open-source docs/ tree.)
+# ==============================================================================
+/docs/HARNESS_BENCHMARK_AGENT_HANDOFF.md
+/docs/PRESSURE_COOKER_DOSSIER.md
+/docs/PARITY_AND_ZENITH_PASSES.md
+/docs/PRODUCT_POSITIONING_AND_MONETIZATION.md
+/docs/MEOWACC_COMPANION_DESIGN.md
+/docs/zenith-sovereign-passes/
+/docs/zenith-capability-isolation/
+/docs/sovereign-telemetry/
+/docs/reap-constrained-edge/
+/docs/cua-orchestrator-handoff/
+/docs/cua-session-vod-handoff/
+/docs/work-coordination-handoff/
+/docs/session-context-bridge-handoff/
+/docs/edge-roundtrip-reduction/
+/docs/harness-evolution-v110/
+/docs/*-handoff/
+/docs/zenith-*/
+/docs/coordination/
+/docs/harness/
+/docs/autopilot/
+/docs/missions/
+/docs/executive/
+/docs/arbiter/
+/docs/pressure-cooker/
+/docs/swarm/
+/docs/kanban/
+/docs/blackboard/
+/docs/looping-engineer/
+/docs/handoffs/
+/docs/bot-studio/
+**/*_HANDOFF.md
+**/*_HANDOFF_DOCKET.md
+**/*_DOSSIER.md
+**/PRESSURE_COOKER*.md
+**/PRESSURE_COOKER*.MD
+**/PRESSURE-COOKER*.md
+**/PRESSURE-COOKER*.MD
+**/PARITY_AND_ZENITH*.md
+**/PRODUCT_POSITIONING*.md
+/docs/adr/001[4-9]-*.md
+/docs/adr/002[0-9]-*.md
+/docs/adr/003[0-9]-*.md
+/docs/adr/004[0-9]-*.md
+/docs/playbooks/bot-orchestration-*.md
+/docs/playbooks/cua-*.md
+/docs/playbooks/heav3ns-pass-*.md
+/docs/playbooks/live-service-resilience-*.md
+/docs/playbooks/meow96-fortress-*.md
+/docs/playbooks/padded-room-*.md
+/docs/playbooks/reap-constrained-edge-*.md
+/docs/playbooks/sovereign-telemetry-*.md
+/docs/playbooks/touchless-storage-*.md
+/docs/postmortems/PM-00[6-9]-*.md
+/docs/wiki/bot-studio-triangulation-*.md
+/docs/wiki/heav3ns-pass-design-craft-*.md
+/docs/wiki/meow96-fortress-*.md
+/docs/papers/empirical-benchmarking.md
+/docs/papers/meow-*.md
+/docs/papers/assets/
+/docs/visuals/meow96_fortress_*
+/docs/visuals/heav3ns_pass_*
+/docs/visuals/heav3ns_decoupled_4lane_ci_*

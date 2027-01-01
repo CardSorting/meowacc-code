@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+# [LAYER: INFRASTRUCTURE]
+set -e
+node bin/verify-public-surface.mjs
+node bin/docs-check.mjs
+node bin/meow-joy.mjs check . --rot --theme zenith
+cargo test --lib --quiet

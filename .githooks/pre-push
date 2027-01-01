@@ -1,0 +1,26 @@
+#!/usr/bin/env sh
+# [LAYER: INFRASTRUCTURE]
+# Blocks accidental direct pushes to the public open-source remote (`meowacc` / `meowacc-code`)
+# from internal development branches. Always publish publicly via `node bin/publish-public.mjs`
+# so public-surface verification and clean history guarantees run fail-closed.
+set -e
+
+REMOTE_NAME="${1:-}"
+REMOTE_URL="${2:-}"
+
+case "$REMOTE_NAME:$REMOTE_URL" in
+  meowacc:*|*:*"meowacc-code"*)
+    if [ "${HEAV3NS_ALLOW_PUBLIC_PUSH:-0}" != "1" ]; then
+      echo "======================================================================" >&2
+      echo "  [PRE-PUSH BLOCKED] Direct push to public remote ($REMOTE_NAME) refused!" >&2
+      echo "  Internal 'main' must push to private 'origin' (HEAV3NS-MICRO)." >&2
+      echo "  To publish cleanly to public 'meowacc' (meowacc-code), run:" >&2
+      echo "    node bin/publish-public.mjs --mode squash-release --dry-run" >&2
+      echo "    node bin/publish-public.mjs --mode scrub-history --dry-run" >&2
+      echo "======================================================================" >&2
+      exit 1
+    fi
+    ;;
+esac
+
+node bin/verify-public-surface.mjs

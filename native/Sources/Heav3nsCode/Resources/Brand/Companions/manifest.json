@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "brand": "MEOW/ACC",
+  "artDirection": "Editorial cyber-atelier chibi nekomimi portraits on #12151E obsidian squircle tiles; crisp anime ink lines, cohesive proportions, zero third-party IP.",
+  "format": "PNG",
+  "dimensions": [512, 512],
+  "license": "Original MEOW/ACC project assets",
+  "assets": [
+    {
+      "id": "kuroha",
+      "name": "Kuroha",
+      "role": "Lead Systems Engineer",
+      "files": ["../MascotWelcome.png", "../MascotCoding.png", "../MascotGuardian.png"],
+      "provenance": "Existing commit 3c05f08"
+    },
+    {
+      "id": "sora",
+      "name": "Sora",
+      "role": "Calm Archivist",
+      "files": ["CompanionSora.png"],
+      "provenance": "Generated original MEOW/ACC portrait"
+    },
+    {
+      "id": "mikan",
+      "name": "Mikan",
+      "role": "Curious Explorer",
+      "files": ["CompanionMikan.png"],
+      "provenance": "Generated original MEOW/ACC portrait"
+    },
+    {
+      "id": "yoru",
+      "name": "Yoru",
+      "role": "Night-Shift Companion",
+      "files": ["CompanionYoru.png"],
+      "provenance": "Generated original MEOW/ACC portrait"
+    },
+    {
+      "id": "haku",
+      "name": "Haku",
+      "role": "Quality Inspector",
+      "files": ["CompanionHaku.png"],
+      "provenance": "Generated original MEOW/ACC portrait"
+    },
+    {
+      "id": "nori",
+      "name": "Nori",
+      "role": "Creative Companion",
+      "files": ["CompanionNori.png"],
+      "provenance": "Generated original MEOW/ACC portrait"
+    }
+  ]
+}

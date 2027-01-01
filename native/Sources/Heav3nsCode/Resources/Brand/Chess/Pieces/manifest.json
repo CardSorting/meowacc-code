@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 1,
+  "brand": "MEOW/ACC Chess",
+  "family": "MEOW NOCTURNE Staunton",
+  "artDirection": "Matched 2D front-orthographic Staunton chess sprites (Pearl-Silver White & Obsidian-Violet Black) with transparent RGBA alpha matting and unified baseline alignment.",
+  "license": "Original MEOW/ACC production assets",
+  "pieces": [
+    {
+      "id": "wK",
+      "file": "wK.png",
+      "color": "white",
+      "piece": "K",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "8606695708b4df5180eb1831ea34eaecae406709091e919c9fc996e694aeb13a",
+      "sizeKB": 24.4
+    },
+    {
+      "id": "wQ",
+      "file": "wQ.png",
+      "color": "white",
+      "piece": "Q",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "c62ec24e606908b23125acb1104c6fcb9269721fdb6295848d6c8258c2a10405",
+      "sizeKB": 28.5
+    },
+    {
+      "id": "wR",
+      "file": "wR.png",
+      "color": "white",
+      "piece": "R",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "bd6117608ace45cbaa989ed3fd0d5c157eddd1a6ee8061e205ead27cf08d2a3b",
+      "sizeKB": 35.0
+    },
+    {
+      "id": "wB",
+      "file": "wB.png",
+      "color": "white",
+      "piece": "B",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "ae45d18b7ac89f81e21b8d9f973ddbdcfe9307d4442904c28d705323c00d925b",
+      "sizeKB": 27.3
+    },
+    {
+      "id": "wN",
+      "file": "wN.png",
+      "color": "white",
+      "piece": "N",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "f5742b146bcf4fdd0a56a78cc1374e227415f797be4037497f765b157c2d314f",
+      "sizeKB": 45.8
+    },
+    {
+      "id": "wP",
+      "file": "wP.png",
+      "color": "white",
+      "piece": "P",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "7a243dee4a68fd0d68ffb0301172823f18a2e1e111ceadd13d58654e7aae2143",
+      "sizeKB": 33.7
+    },
+    {
+      "id": "bK",
+      "file": "bK.png",
+      "color": "black",
+      "piece": "K",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "4b7335c368990a2c77da49ce5bf387ddd3e13b1ee3b903be949f55e7d53760bb",
+      "sizeKB": 27.2
+    },
+    {
+      "id": "bQ",
+      "file": "bQ.png",
+      "color": "black",
+      "piece": "Q",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "9214fa309836d5063a3679c9fbed37c3cd61def65b97fc250bbf2f20ffa2954d",
+      "sizeKB": 30.3
+    },
+    {
+      "id": "bR",
+      "file": "bR.png",
+      "color": "black",
+      "piece": "R",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "36056a177b068886544cbdc3637385310353687efa85acbfad02ad5de20a5aa8",
+      "sizeKB": 35.5
+    },
+    {
+      "id": "bB",
+      "file": "bB.png",
+      "color": "black",
+      "piece": "B",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "1a9ab566b2cbb6f5069c997635a97d9978b1e379ac633ab2c35e53a1524a9cef",
+      "sizeKB": 28.1
+    },
+    {
+      "id": "bN",
+      "file": "bN.png",
+      "color": "black",
+      "piece": "N",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "d7f1d8c2eac25a9a3e35128238563e5eee74e28f98d3ee34b6f9ce2c216afd0b",
+      "sizeKB": 42.0
+    },
+    {
+      "id": "bP",
+      "file": "bP.png",
+      "color": "black",
+      "piece": "P",
+      "dimensions": [
+        256,
+        256
+      ],
+      "dpi": 72,
+      "format": "PNG-RGBA",
+      "sha256": "3e216a68d09443ba6eb6c434c28ab822895278c335fd104bcdb10699e7df1a41",
+      "sizeKB": 33.3
+    }
+  ]
+}

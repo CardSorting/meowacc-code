@@ -1,0 +1,27 @@
+// [LAYER: DOMAIN]
+pub mod anthropic;
+pub mod coding_gateways;
+pub mod deepseek;
+pub mod factory;
+pub mod frontier_labs;
+pub mod gemini;
+pub mod hubs_open_weights;
+pub mod hubs_primary;
+pub mod local;
+pub mod mistral;
+pub mod openai;
+pub mod qwen;
+pub mod traits;
+pub mod types;
+pub mod xai;
+
+pub use crate::domain::providers::factory::global_provider_factory;
+pub use crate::domain::providers::factory::is_placeholder_provider_or_model;
+pub use crate::domain::providers::factory::ProviderFactory;
+pub use crate::domain::providers::traits::humanize_model_slug;
+pub use crate::domain::providers::traits::IProviderFactory;
+pub use crate::domain::providers::traits::IProviderModule;
+pub use crate::domain::providers::types::FactoryModelDescriptor;
+pub use crate::domain::providers::types::FactoryProviderDescriptor;
+pub use crate::domain::providers::types::ProviderTier;
+pub use crate::domain::providers::types::ResolvedFactoryModel;

@@ -1,0 +1,31 @@
+[package]
+name = "heav3ns-edge"
+version = "1.1.44"
+edition = "2021"
+description = "Ultra-compact (<1.5 MB), zero-bloat forward-deployment edge relay & WASM kernel interoperable with HEAV3NS-MICRO over JSONL and HCTL v1"
+license = "Apache-2.0"
+
+[lib]
+name = "heav3ns_edge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "heav3ns-edge"
+path = "src/main.rs"
+required-features = ["native-cli"]
+
+[features]
+default = ["native-cli"]
+native-cli = []
+
+[dependencies]
+flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

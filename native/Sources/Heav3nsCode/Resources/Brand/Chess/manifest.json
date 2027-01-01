@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "brand": "MEOW/ACC Chess",
+  "theme": "MEOW NOCTURNE",
+  "artDirection": "Unified dark-fantasy cyber-atelier cel-shaded nekomimi chess portraits (512x512 @ 72 DPI PNG) and restrained obsidian-violet nocturnal salon backdrop (1280x720 @ 72 DPI JPEG). Reference-conditioned on canonical IDE companion designs for 100% character continuity.",
+  "license": "Original MEOW/ACC project production assets",
+  "assets": [
+    { "id": "kuroha", "file": "ChessKuroha.png", "pieceMotif": "Crystalline Violet Queen", "rating": 1800, "dimensions": [512, 512], "dpi": 72 },
+    { "id": "haku", "file": "ChessHaku.png", "pieceMotif": "Silver-Emerald Knight", "rating": 1620, "dimensions": [512, 512], "dpi": 72 },
+    { "id": "sora", "file": "ChessSora.png", "pieceMotif": "Frosted Pearl Bishop", "rating": 1480, "dimensions": [512, 512], "dpi": 72 },
+    { "id": "yoru", "file": "ChessYoru.png", "pieceMotif": "Moonlit Slate Rook", "rating": 1300, "dimensions": [512, 512], "dpi": 72 },
+    { "id": "mikan", "file": "ChessMikan.png", "pieceMotif": "Amber-Ivory Pawn", "rating": 1150, "dimensions": [512, 512], "dpi": 72 },
+    { "id": "nori", "file": "ChessNori.png", "pieceMotif": "Ivory-Pearl King", "rating": 900, "dimensions": [512, 512], "dpi": 72 },
+    { "id": "nocturne-backdrop", "file": "ChessNocturneBackdrop.jpg", "role": "Atmospheric Chess Salon Backdrop", "dimensions": [1280, 720], "dpi": 72 }
+  ]
+}

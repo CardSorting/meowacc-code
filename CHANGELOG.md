@@ -1,0 +1,74 @@
+<!-- [LAYER: UI] -->
+# Changelog
+
+All notable public releases and user-facing improvements to **HEAV3NS-MICRO** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [1.1.52] - 2027-01-01
+
+### Added & Improved
+- **Global Prompt KV-Cache Reuse**: Isolated workspace context into Turn 1 user payloads so static system prompt prefixes remain byte-identical across workspaces and sessions.
+- **Reasoning Truncation Recovery & Compact Tool Schemas**: Added automatic recovery for truncated reasoning turns and tightened native tool JSON schemas to reduce per-turn token overhead.
+- **Public Documentation Hardening**: Introduced a strict public documentation exposure guard (`bin/verify-public-surface.mjs`), clean fixed-floor public verification specs (`spec/public-gates.matrix.json`), and hardened `.gitignore` rules keeping internal research and operational handoffs separated from the open-source tree.
+
+---
+
+## [1.1.51] - 2026-12-31
+
+### Security & Hardening
+- **Kernel-Enforced Workspace Path Confinement**: Adopted root-to-leaf non-following file descriptor traversal and atomic `0o600` persistence for state, journals, and disaster-recovery snapshots, defending against intermediate-parent symlink escapes.
+- **Connect-Time SSRF & Cloud-IMDS Protection**: Added connect-time DNS pinning, fail-closed zero-redirect HTTP clients (`Policy::none()`, `.no_proxy()`), and chunk-bounded streaming response reads across outbound network adapters.
+- **Concurrency, Bulkheads & Zero-Alloc Primitives**: Hardened striped lock ordering, O(1)-memory rate limiting, adaptive concurrency bulkheads with async cancellation safety, and bounded I/O maintenance guards.
+- **Sub-Millisecond Headless Health Probes**: Added synchronous pre-runtime `--headless-probe` execution (`< 0.5 ms`) and unified 4-crate zero-warning verification (`node bin/verify.mjs` + `node bin/soak-bench.mjs`).
+
+---
+
+## [1.1.45] - 2026-12-29
+
+### Added
+- **Constrained-Edge Deployment Tiers**: Shipped `headless-edge` feature profile and standalone `#![forbid(unsafe_code)]` `crates/heav3ns-edge` micro-daemon (`410.1 KB`, `wasm32-unknown-unknown` clean, non-root `FROM scratch` container).
+- **Typed Accessibility Parsing & Low-Memory Native Streaming**: Reduced memory allocation overhead across Chrome accessibility tree parsing and native macOS frame reading (`ControlFrameReader.swift`).
+
+---
+
+## [1.1.30] - 2026-12-24
+
+### Added
+- **Native macOS Accessibility CUA & Human Override**: Delivered sub-20ms native accessibility observation, outcome verification, cross-process desktop arbitration, live overlay presence indicators, and instant Human Override pause.
+- **Dynamic Provider Failover & Context Budgeting**: Added mid-turn provider failover across metered APIs, existing subscriptions, and local models alongside automatic context budgeting.
+- **29 Native MCP Tools**: Exposed workspace, inspection, safety, and automation workflows over standard Model Context Protocol JSON-RPC 2.0 streams (`heav3ns-micro mcp`).
+
+---
+
+## [1.1.15] - 2026-12-18
+
+### Added
+- **Direct Chat & Contained Multi-Agent Projects**: Added clean two-plane workspace storage separating internal runtime state from user-facing project deliverables, paired with bounded interactive turn queues and native macOS project navigation.
+- **Padded-Room Sandbox Isolation & OS Secret Vault**: Hardened sandboxed execution, OS keychain credential integration, and deterministic PII/secret scrubbing.
+
+---
+
+## [1.1.0] - 2026-12-12
+
+### Added
+- **Durable Priority Queue & Live Service Resilience**: Introduced the 4-heap priority `BroccoliJobQueue`, IEEE CRC32 write-ahead action journal, disaster-recovery snapshots, and striped session event bus.
+- **Capability Lane Isolation & Roundtrip Reduction**: Separated read/write/compute lanes to eliminate head-of-line blocking and added ETag/freshness caching for warm workspace queries.
+
+---
+
+## [1.0.0] - 2026-11-25
+
+### Added
+- **5-Stop `ExecutionPosture` & SHA-256 `WorkspaceSnapshotCas`**: Added `Plan` / `Ask` / `AcceptEdits` / `AutoReview` / `FullAccess` posture switching (`Shift+Tab`), non-Git `/diff`, `WouldBlock`-safe `/undo`, and structured `TurnReceipt` verification.
+- **65+ Provider Multi-Dialect Support**: Unified OpenAI Chat, OpenAI Responses, Anthropic Messages, Google Gemini, local Ollama/vLLM, and pure-Rust OAuth PKCE authentication at 0% token markup.
+- **Native macOS Swift/AppKit Client (`native/`)**: Shipped the zero-Electron AppKit desktop cockpit communicating with `heav3ns-micro` over multiplexed `"v": 1` stdio JSON-RPC.
+
+---
+
+## [0.1.0] - 2026-11-08
+
+### Added
+- **Initial Open-Source Release of `HEAV3NS-MICRO`**: Pure-Rust 5-Zone Joyzoning runtime (`PLUMBING`, `DOMAIN`, `INFRASTRUCTURE`, `CORE`, `UI`), 16-MiB `ArenaAllocator` with $O(1)$ rewind, self-healing streaming tool-call parser, two-phase `SessionVfs` with disk-baseline parity, DAG wavefront tool scheduler, macOS Seatbelt sandboxing, and offline `FT-01..FT-05` Flight Test suite.

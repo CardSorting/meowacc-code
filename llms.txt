@@ -1,0 +1,37 @@
+# HEAV3NS-MICRO
+
+> Hyper-compressed, architecturally sovereign Rust micro agent runtime (`heav3ns-micro` v1.1.52) and native macOS Swift/AppKit client, structured under the 5-Zone Joyzoning architecture (`PLUMBING`, `DOMAIN`, `INFRASTRUCTURE`, `CORE`, `UI`) with a lazy 16-MiB Arena slab allocator, transactional VFS, SHA-256 snapshot undo, self-healing tool parser, DAG wavefront scheduler, and zero-key Agent Flight Test suite.
+
+## Start here
+- [README.md](README.md): product overview, quickstart, verified laptop benchmarks, and architecture map
+- [AGENTS.md](AGENTS.md): contributor protocol, 5-zone Rust layout, and pre-commit verification checklist
+- [SOUL.md](SOUL.md): seven working principles for this repository
+- [VALIDATION_REPORT.md](VALIDATION_REPORT.md): architectural conformance, test coverage, and empirical benchmark summary
+
+## Core rules (summary)
+- Zones: `PLUMBING` (`src/plumbing/`), `DOMAIN` (`src/domain/`), `INFRASTRUCTURE` (`src/infrastructure/`), `CORE` (`src/core/`), `UI` (`src/ui/`, `src/lib.rs`, `src/main.rs`, `native/`)
+- Every `.rs` and `.swift` file starts with `// [LAYER: <ZONE>]` at line 1; every `.md` file starts with `<!-- [LAYER: <ZONE>] -->`
+- `DOMAIN`: 0% I/O, `<= 3` structs per file, formal `I<Name>` traits in `src/domain/interfaces/`
+- `PLUMBING`: stateless, zero upward zone imports
+- Every module stays under 800 lines
+
+## Commands
+- Full verification gauntlet: `node bin/verify.mjs`
+- Rust library test suite: `cargo test --lib --quiet`
+- Flight Test suite (`FT-01..FT-05`): `cargo run --release -- --flight`
+- Smoke self-check: `cargo run --release -- --smoke`
+- Headless probe: `./target/release/heav3ns-micro --headless-probe --resource-profile micro-edge`
+- Headless JSONL stdio worker: `cargo run --release -- --stdio`
+- Architectural check: `node bin/meow-joy.mjs check . --rot --theme zenith`
+- Workspace doctor: `node bin/meow-joy.mjs doctor .`
+- Documentation check: `node bin/docs-check.mjs`
+
+## Documentation Hub
+- [docs/README.md](docs/README.md): central documentation index
+- [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md): 10-minute onboarding tutorial
+- [docs/PROJECT_MAP.md](docs/PROJECT_MAP.md): 5-zone directory and module overview
+- [docs/CODE_TO_DOC_MAP.md](docs/CODE_TO_DOC_MAP.md): source area to documentation lookup table
+- [docs/CONSTITUTION.md](docs/CONSTITUTION.md): immutable architectural laws
+- [docs/CODEBASE_STANDARDS.md](docs/CODEBASE_STANDARDS.md): Rust + Joyzoning engineering standards
+- [docs/architecture/current.md](docs/architecture/current.md): runtime topology and execution lifecycle
+- [docs/api/README.md](docs/api/README.md): public Rust traits, CLI flags, RPC protocol, and error catalog

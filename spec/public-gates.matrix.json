@@ -1,0 +1,200 @@
+{
+  "schemaVersion": "1.2.0",
+  "targetRepo": ".",
+  "fixedFloors": {
+    "maxUnboundedState": 0,
+    "maxBoundaryViolations": 0,
+    "maxJoyzoningBlockingViolations": 0,
+    "minDoctorPassPillars": 3,
+    "minRotIndexPct": 100.0,
+    "maxSrcFileLines": 800,
+    "maxUiInfraImports": 0
+  },
+  "capabilities": [
+    {
+      "id": "GATE-01",
+      "pass": 1,
+      "name": "Fixed-Floor Architectural Sovereignty (0 Unbounded State, 0 Boundary Cycles, <=800L src/, 0 Prod UI->Infra)",
+      "target": "0 unbounded_state, 0 boundary_violations, 0 oversized src/*.rs (>800 lines), 0 production src/ui/->infrastructure imports, 100% SPOTLESS Rot Index",
+      "checks": [
+        { "kind": "arch_metric", "metric": "unbounded_state", "max": 0 },
+        { "kind": "arch_metric", "metric": "boundary_violations", "max": 0 },
+        { "kind": "arch_metric", "metric": "oversized_src_files", "max": 0 },
+        { "kind": "no_ui_infra_imports" }
+      ]
+    },
+    {
+      "id": "GATE-02",
+      "pass": 1,
+      "name": "Cache-Line-Padded Deadlock-Free StripedLocks<N> (lock_pair_parts + lock_keys_ordered)",
+      "target": "64-byte aligned CachePadded<T>, zero-alloc PairStripeGuards, ascending lock ordering",
+      "checks": [
+        { "kind": "file_contains", "path": "src/plumbing/striped_sync.rs", "pattern": "pub struct CachePadded" },
+        { "kind": "file_contains", "path": "src/plumbing/striped_sync.rs", "pattern": "pub fn lock_pair_parts" },
+        { "kind": "file_contains", "path": "src/plumbing/striped_sync.rs", "pattern": "pub fn lock_keys_ordered" },
+        { "kind": "test_proof", "path": "tests/meow96_fortress_parity_suite.rs", "test": "test_16way_striped_locks_ordered_and_same_stripe_zero_deadlock" }
+      ]
+    },
+    {
+      "id": "GATE-03",
+      "pass": 1,
+      "name": "16-Shard AtomicU64-Bitmask O(1)-RAM SlidingWindowRateLimiter & DeterministicWindowBucket",
+      "target": "Zero-alloc warm-hit two-window rate limiter immune to key-spray memory amplification",
+      "checks": [
+        { "kind": "file_contains", "path": "src/plumbing/striped_sync.rs", "pattern": "pub struct SlidingWindowRateLimiter" },
+        { "kind": "file_contains", "path": "src/plumbing/striped_sync.rs", "pattern": "pub struct DeterministicWindowBucket" },
+        { "kind": "test_proof", "path": "tests/meow96_fortress_parity_suite.rs", "test": "t3_meow96_transferred_primitives_strict_zero_alloc" }
+      ]
+    },
+    {
+      "id": "GATE-04",
+      "pass": 1,
+      "name": "Zero-Alloc Streaming Crypto, Timestamped HMAC, fmix32 Avalanche & OWASP CSV",
+      "target": "Stack formatters, RFC 2104 HMAC replay guard, Murmur3 fmix32 shard avalanche, and formula-safe CSV escaping",
+      "checks": [
+        { "kind": "file_contains", "path": "src/plumbing/streaming_crypto.rs", "pattern": "pub fn verify_timestamped_hmac_signature" },
+        { "kind": "file_contains", "path": "src/plumbing/streaming_crypto.rs", "pattern": "pub const fn fmix32" },
+        { "kind": "file_contains", "path": "src/plumbing/streaming_crypto.rs", "pattern": "pub fn escape_csv_cell_safe" },
+        { "kind": "test_proof", "path": "tests/meow96_fortress_parity_suite.rs", "test": "t3_meow96_transferred_primitives_strict_zero_alloc" }
+      ]
+    },
+    {
+      "id": "GATE-05",
+      "pass": 1,
+      "name": "Deterministic IoCycleBudget & IoCycleGuard Maintenance/DR Loop Breaker",
+      "target": "Hard read/write op, byte, write-amplification, and zero-progress loop breaker wired into SovereignDrManager::scrub_storage",
+      "checks": [
+        { "kind": "file_contains", "path": "src/plumbing/io_loop_guard.rs", "pattern": "pub struct IoCycleGuard" },
+        { "kind": "file_contains", "path": "src/infrastructure/storage_dr.rs", "pattern": "IoCycleGuard::new" },
+        { "kind": "test_proof", "path": "tests/meow96_fortress_parity_suite.rs", "test": "test_sovereign_dr_concurrent_snapshots_and_constant_time_tamper_rejection" }
+      ]
+    },
+    {
+      "id": "GATE-06",
+      "pass": 2,
+      "name": "Full RFC SSRF IP Blocklist, 3-Mode Connect-Time SsrfSafeDnsResolver & Cloud-IMDS LLM Guard",
+      "target": "Connect-time DNS-rebinding TOCTOU guard (Strict / AllowLoopback / BlockCloudImdsOnly) across outbound HTTP clients",
+      "checks": [
+        { "kind": "file_contains", "path": "src/plumbing/vision_and_dom.rs", "pattern": "pub fn is_forbidden_ssrf_ip" },
+        { "kind": "file_contains", "path": "src/infrastructure/ssrf_http.rs", "pattern": "BlockCloudImdsOnly" },
+        { "kind": "file_contains", "path": "src/infrastructure/http_provider.rs", "pattern": "SsrfSafeDnsResolver::imds_blocked" },
+        { "kind": "test_proof", "path": "tests/meow96_confinement_and_bulkhead_suite.rs", "test": "test_ssrf_three_mode_policy_imds_blocked_permits_local_lan_and_blocks_all_cloud_imds" }
+      ]
+    },
+    {
+      "id": "GATE-07",
+      "pass": 2,
+      "name": "Fail-Closed Zero-Redirect, Proxy-Free & Chunk-Bounded Outbound HTTP Perimeter",
+      "target": "Outbound HTTP adapters locked to Policy::none() + no_proxy() + bounded streaming reads",
+      "checks": [
+        { "kind": "file_contains", "path": "src/infrastructure/work_runners.rs", "pattern": "shared_ssrf_guarded_http_client" },
+        { "kind": "file_contains", "path": "src/infrastructure/work_runners.rs", "pattern": "read_bounded_http_body" },
+        { "kind": "file_contains", "path": "src/infrastructure/pricing_updater.rs", "pattern": "build_fail_closed_http_client" },
+        { "kind": "test_proof", "path": "tests/meow96_fortress_parity_suite.rs", "test": "test_external_http_runner_live_ssrf_redirect_and_bounded_body_oom_defense" }
+      ]
+    },
+    {
+      "id": "GATE-08",
+      "pass": 2,
+      "name": "Kernel openat(O_DIRECTORY|O_NOFOLLOW) Confinement, 0o600 Atomic Persistence & Constant-Time DR SHA-256",
+      "target": "Step-by-step POSIX openat/O_DIRECTORY/O_NOFOLLOW confinement, 0o600 atomic writes, and constant_time_eq verification",
+      "checks": [
+        { "kind": "file_contains", "path": "src/infrastructure/confined_fs_openat.rs", "pattern": "pub fn write_atomic_confined_nofollow" },
+        { "kind": "file_contains", "path": "src/infrastructure/storage_dr.rs", "pattern": "constant_time_eq" },
+        { "kind": "file_contains", "path": "src/infrastructure/broccoli_queue_wal.rs", "pattern": "write_atomic_confined_nofollow" },
+        { "kind": "test_proof", "path": "tests/meow96_confinement_and_bulkhead_suite.rs", "test": "test_openat_confinement_blocks_intermediate_parent_symlink_escape_across_dr" }
+      ]
+    },
+    {
+      "id": "GATE-09",
+      "pass": 2,
+      "name": "Bounded Condvar Wait Timeout & Non-Root Micro Container",
+      "target": "Zero unbounded Condvar::wait() in cua_live_presence.rs and non-root USER 65532:65532 in packaging/docker/Dockerfile.micro",
+      "checks": [
+        { "kind": "file_contains", "path": "src/infrastructure/cua_live_presence.rs", "pattern": "wait_timeout" },
+        { "kind": "file_contains", "path": "packaging/docker/Dockerfile.micro", "pattern": "USER 65532:65532" },
+        { "kind": "test_proof", "path": "src/infrastructure/cua_live_presence.rs", "test": "live_presence_writes_atomically_outside_repo_and_honors_override_and_hs27_bounds" }
+      ]
+    },
+    {
+      "id": "GATE-10",
+      "pass": 3,
+      "name": "16-Shard O(1)-RAM ActionBudgetGuard with Constant-Time Tx Idempotency",
+      "target": "16 CachePadded scope shards with AtomicU64 bitmask, O(1) DeterministicWindowBucket, and constant_time_eq tx deduplication",
+      "checks": [
+        { "kind": "file_contains", "path": "src/core/action_budget_guard.rs", "pattern": "active_shard_mask" },
+        { "kind": "file_contains", "path": "src/core/action_budget_guard.rs", "pattern": "constant_time_eq" },
+        { "kind": "test_proof", "path": "tests/meow96_fortress_parity_suite.rs", "test": "test_16way_action_budget_guard_concurrent_quota_and_const_time_tx" }
+      ]
+    },
+    {
+      "id": "GATE-11",
+      "pass": 3,
+      "name": "CAS-Linearizable Gradient2 CapabilityBulkhead, Cancellation Safety & Zero-Clone SingleFlight",
+      "target": "Linearizable fetch_update CAS Gradient2 admission, RAII PendingWaitGuard, 4xx-vs-5xx breaker, and zero-clone SingleFlight",
+      "checks": [
+        { "kind": "file_contains", "path": "src/core/capability_adapter/bulkhead.rs", "pattern": "fn try_reserve_in_flight" },
+        { "kind": "file_contains", "path": "src/core/capability_adapter/bulkhead.rs", "pattern": "struct PendingWaitGuard" },
+        { "kind": "file_contains", "path": "src/core/capability_adapter/read_cache.rs", "pattern": "tx.receiver_count() > 0" },
+        { "kind": "test_proof", "path": "tests/meow96_confinement_and_bulkhead_suite.rs", "test": "test_capability_bulkhead_cas_gradient2_zero_overshoot_under_16way_barrier_burst" }
+      ]
+    },
+    {
+      "id": "GATE-12",
+      "pass": 4,
+      "name": "Pre-Runtime Synchronous <0.5ms --headless-probe & Decomposed main.rs",
+      "target": "Synchronous fn main() running --headless-probe before Tokio init, cli_repl.rs extraction, and offline self-checks",
+      "checks": [
+        { "kind": "file_contains", "path": "src/main.rs", "pattern": "fn try_run_sync_mode" },
+        { "kind": "file_contains", "path": "src/ui/cli_repl.rs", "pattern": "pub async fn run_interactive_repl" },
+        { "kind": "file_contains", "path": "src/ui/headless_probe.rs", "pattern": "\"preTokioSync\": true" },
+        { "kind": "test_proof", "path": "tests/meow96_fortress_parity_suite.rs", "test": "test_capability_adapter_profile_scaling_and_headless_probe_checks" }
+      ]
+    },
+    {
+      "id": "GATE-13",
+      "pass": 5,
+      "name": "Portable Native MEOW-JOY CLI Bridge & Unified Multi-Gate Verification Runner",
+      "target": "Self-resolving bin/meow-joy.mjs wired into package.json and bin/verify.mjs",
+      "checks": [
+        { "kind": "file_contains", "path": "bin/meow-joy.mjs", "pattern": "resolveMeowJoyBin" },
+        { "kind": "file_contains", "path": "bin/verify.mjs", "pattern": "verify-public-surface.mjs" }
+      ]
+    },
+    {
+      "id": "GATE-14",
+      "pass": 5,
+      "name": "Fixed-Floor Gate Engine, Public Exposure Guard & Sustained Soak Harness",
+      "target": "Deterministic gate runner, public-surface exposure verifier, and sustained release soak harness",
+      "checks": [
+        { "kind": "file_contains", "path": "bin/auto-roll.mjs", "pattern": "CONVERGED" },
+        { "kind": "file_contains", "path": "bin/auto-roll.mjs", "pattern": "no_ui_infra_imports" },
+        { "kind": "file_contains", "path": "bin/verify-public-surface.mjs", "pattern": "REQUIRED_GITIGNORE_RULES" }
+      ]
+    },
+    {
+      "id": "GATE-15",
+      "pass": 5,
+      "name": "Mechanical Zero-Alloc, Deadlock-Freedom, Confinement & Live SSRF/Bulkhead Proof Suites",
+      "target": "Thread-scoped CountingAlloc==0 gate, 16-way barrier deadlock/quota/CAS-bulkhead proofs, cancellation safety, SSRF & openat proofs",
+      "checks": [
+        { "kind": "test_proof", "path": "tests/meow96_fortress_parity_suite.rs", "test": "t3_meow96_transferred_primitives_strict_zero_alloc" },
+        { "kind": "test_proof", "path": "tests/meow96_fortress_parity_suite.rs", "test": "test_capability_bulkhead_async_cancellation_zero_slot_leak_and_4xx_5xx_breaker" },
+        { "kind": "test_proof", "path": "tests/meow96_confinement_and_bulkhead_suite.rs", "test": "test_openat_confinement_blocks_intermediate_parent_symlink_escape_across_dr" },
+        { "kind": "test_proof", "path": "tests/meow96_confinement_and_bulkhead_suite.rs", "test": "test_capability_bulkhead_cas_gradient2_zero_overshoot_under_16way_barrier_burst" }
+      ]
+    },
+    {
+      "id": "GATE-16",
+      "pass": 6,
+      "name": "Public Diataxis Documentation & Exposure Firewall Sovereignty",
+      "target": "Clean public documentation hubs, hardened .gitignore exposure firewall, and zero internal leaks",
+      "checks": [
+        { "kind": "file_contains", "path": "docs/README.md", "pattern": "## Principles" },
+        { "kind": "file_contains", "path": "docs/SECURITY_BEST_PRACTICES.md", "pattern": "Connect-Time SSRF" },
+        { "kind": "file_contains", "path": ".gitignore", "pattern": "/.internal/" },
+        { "kind": "file_contains", "path": "bin/verify-public-surface.mjs", "pattern": "PUBLIC SURFACE OK" }
+      ]
+    }
+  ]
+}
