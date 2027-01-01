@@ -18,11 +18,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CardSorting/HEAV3NS-MICRO.git"
+    "url": "git+https://github.com/CardSorting/meowacc-code.git"
   },
-  "homepage": "https://github.com/CardSorting/HEAV3NS-MICRO#readme",
+  "homepage": "https://github.com/CardSorting/meowacc-code#readme",
   "bugs": {
-    "url": "https://github.com/CardSorting/HEAV3NS-MICRO/issues"
+    "url": "https://github.com/CardSorting/meowacc-code/issues"
   },
   "scripts": {
     "arch:verify": "node bin/meow-joy.mjs arch baseline .",

@@ -16,7 +16,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8"));
 const VERSION = pkg.version || "1.1.0";
-const REPO = "CardSorting/HEAV3NS-MICRO";
+const REPO = "CardSorting/meowacc-code";
 
 function binaryName() {
   return process.platform === "win32" ? "heav3ns-micro.exe" : "heav3ns-micro";
@@ -78,6 +78,10 @@ function installBinary() {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "heav3ns-micro-"));
     try {
       const urls = [
+        {
+          archive: `meowacc-runtime-${VERSION}-${target}.tar.gz`,
+          url: `https://github.com/${REPO}/releases/latest/download/meowacc-runtime-${VERSION}-${target}.tar.gz`,
+        },
         {
           archive: `heav3ns-micro-${VERSION}-${target}.tar.gz`,
           url: `https://github.com/${REPO}/releases/download/v${VERSION}/heav3ns-micro-${VERSION}-${target}.tar.gz`,

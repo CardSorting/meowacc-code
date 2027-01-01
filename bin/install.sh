@@ -2,13 +2,13 @@
 # [LAYER: UI]
 # Frictionless installer for HEAV3NS-MICRO CLI & HEAV3NS-CODE.app (macOS/Linux).
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/CardSorting/HEAV3NS-MICRO/main/bin/install.sh | sh
-#   sh bin/install.sh [--app] [--cli-only] [--prefix ~/.local/bin] [--version 1.0.0]
+#   curl -fsSL https://raw.githubusercontent.com/CardSorting/meowacc-code/main/bin/install.sh | sh
+#   sh bin/install.sh [--app] [--cli-only] [--prefix ~/.local/bin] [--version 1.1.53]
 
 set -eu
 
-REPO="CardSorting/HEAV3NS-MICRO"
-APP_REPO="CardSorting/HEAV3NS-CODE-Releases"
+REPO="CardSorting/meowacc-code"
+APP_REPO="CardSorting/meowacc-code"
 PREFIX="${HEAV3NS_INSTALL_DIR:-$HOME/.local/bin}"
 INSTALL_APP=0
 CLI_ONLY=0
@@ -50,7 +50,7 @@ else
 fi
 
 echo "==> Installing heav3ns-micro ($TARGET) into $PREFIX..."
-ARCHIVE="heav3ns-micro-${VERSION#v}-$TARGET.tar.gz"
+ARCHIVE="meowacc-runtime-${VERSION#v}-$TARGET.tar.gz"
 if [ "$VERSION" = "latest" ]; then
   ARCHIVE="heav3ns-micro-$TARGET.tar.gz"
 fi
