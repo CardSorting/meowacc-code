@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_BLACKBOARD_CONTRACTS: usize = 64;
 pub const MAX_BLACKBOARD_MUTATIONS: usize = 256;
 pub const MAX_BLACKBOARD_ENTRY_CHARS: usize = 480;
+pub const DEFAULT_BLACKBOARD_CONTRACT_TTL_MS: u64 = 6 * 60 * 60 * 1_000;
 pub const DOCS_SYNC_LOCK_RESOURCE: &str = "docs:sync";
 
 /// Pinned architectural decision, interface contract, or coordination invariant shared by all bots.
@@ -24,6 +25,12 @@ pub struct BlackboardContract {
     #[serde(default)]
     pub files: Vec<String>,
     pub updated_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mission_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
+    #[serde(default)]
+    pub quarantined: bool,
     #[serde(default)]
     pub resolved: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

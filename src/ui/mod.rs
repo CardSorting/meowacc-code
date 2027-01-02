@@ -45,6 +45,7 @@ pub mod provider_rpc;
 pub mod resilience_bench;
 pub mod rpc_autopilot;
 pub mod rpc_bots;
+pub(crate) mod rpc_bots_firebreak;
 pub mod rpc_chess;
 pub mod rpc_claim_touchless;
 pub mod rpc_direct_chat;

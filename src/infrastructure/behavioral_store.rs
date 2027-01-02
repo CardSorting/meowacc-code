@@ -163,7 +163,12 @@ impl BehavioralKnowledgeStore {
         if lower_goal.is_empty() {
             return None;
         }
+        let mut best: Option<&LearnedWorkflowProcedure> = None;
         for proc in self.procedures.values() {
+            // EPI-005: Reject degraded low-success-rate or ungrounded zero-epoch procedures.
+            if proc.success_rate < 0.5 || proc.created_epoch == 0 {
+                continue;
+            }
             let proc_goal = proc.goal.trim().to_ascii_lowercase();
             if proc_goal.is_empty() {
                 continue;
@@ -177,10 +182,17 @@ impl BehavioralKnowledgeStore {
             if (proc.app == "*" || proc.app.eq_ignore_ascii_case(app))
                 && (lower_goal.contains(&proc_goal) || keyword_match)
             {
-                return Some(proc.clone());
+                let is_better = best.is_none_or(|b| {
+                    proc.created_epoch > b.created_epoch
+                        || (proc.created_epoch == b.created_epoch
+                            && proc.success_rate > b.success_rate)
+                });
+                if is_better {
+                    best = Some(proc);
+                }
             }
         }
-        None
+        best.cloned()
     }
 
     pub fn list_procedures(&self) -> Vec<LearnedWorkflowProcedure> {

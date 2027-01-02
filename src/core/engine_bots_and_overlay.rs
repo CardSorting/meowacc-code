@@ -120,8 +120,16 @@ impl AgentEngine {
         const TARGET_HYDRATED_BOT_THREAD_TOKENS: usize = 5_500;
         if ephemeral_job_id.is_none() {
             let sys_tokens = estimate_messages_tokens(session.messages());
-            for msg in self.bot_roster.load_thread(&bot.id) {
+            for mut msg in self.bot_roster.load_thread(&bot.id) {
                 if msg.role != Role::System {
+                    if msg.role == Role::Assistant {
+                        msg.content = heav3ns_shield::wrap_with_epistemic_fence(
+                            &format!("historical_bot_thread:{}", bot.id),
+                            heav3ns_shield::EpistemicProvenanceTier::ReportedInPriorWork,
+                            &["workspace_disk_truth".to_string()],
+                            &msg.content,
+                        );
+                    }
                     session.add_message(msg);
                 }
             }
@@ -210,6 +218,10 @@ impl AgentEngine {
                 .read_only_cua_observer
                 .store(true, std::sync::atomic::Ordering::Release);
         }
+        let is_project_scoped = matches!(
+            context_scope,
+            crate::domain::types::context_bridge_types::ContextScope::ProjectScoped { .. }
+        );
         if is_direct_conversational {
             forked_tools.pin_direct_chat_native_tools();
             // Hermetically detach multi-bot global blackboard so Direct Chat file writes NEVER bleed into Projects!
@@ -217,6 +229,11 @@ impl AgentEngine {
         } else if is_deliberation_locked_project {
             forked_tools.set_forbid_orchestration_tools(true);
             forked_tools.detach_blackboard();
+        } else if is_project_scoped {
+            // CTG-002: ProjectScoped specialists coordinate strictly via isolated per-project
+            // `ProjectContextBridge`, never reading/writing workspace-global `blackboard.jsonb`!
+            forked_tools.detach_blackboard();
+            forked_tools.pin_tools_for_bot(&bot.id, bot.tier);
         } else {
             forked_tools.pin_tools_for_bot(&bot.id, bot.tier);
         }
@@ -329,6 +346,66 @@ impl AgentEngine {
 
     pub fn create_desktop_bridge() -> Arc<dyn IDesktopBridge> {
         core_runtime().create_desktop_bridge()
+    }
+
+    /// IC-001 / `CTG-006`: Deterministic session input-manifest isolation verifier ensuring
+    /// retired or cross-scope source artifacts never leak into downstream specialist sessions.
+    pub fn verify_session_isolation_manifest(
+        &self,
+        delivered_artifacts: &[String],
+        forbidden_sources: &[String],
+        required_ground_truth: &[String],
+    ) -> heav3ns_shield::IsolationManifestVerdict {
+        heav3ns_shield::verify_session_isolation_manifest(
+            delivered_artifacts,
+            forbidden_sources,
+            required_ground_truth,
+        )
+    }
+
+    /// Origin-verified `remember:` shortcut (`EPI-005`): permits human-direct memory writes
+    /// while refusing autonomous project/job prompt hijacking and stripping Trojan Unicode.
+    pub(crate) fn try_handle_direct_remember(
+        &self,
+        raw_prompt: &str,
+        frame_index: u64,
+        started_ms: u64,
+        active_model: &str,
+    ) -> Option<crate::domain::types::tick_result::EngineTickResult> {
+        let allow_direct_remember = !self.bot_id.contains(":job:")
+            && !matches!(
+                self.context_scope,
+                crate::domain::types::context_bridge_types::ContextScope::ProjectScoped { .. }
+            );
+        if !allow_direct_remember {
+            return None;
+        }
+        let fact = raw_prompt
+            .trim()
+            .strip_prefix("remember:")
+            .or_else(|| raw_prompt.trim().strip_prefix("Remember:"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        let clean_fact = heav3ns_shield::strip_trojan_unicode(fact);
+        let entry = self
+            .memory
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .save_memory(format!("fact_{}", now_ms()), &clean_fact, "observed_user_fact");
+        let reply = format!("Saved to LUMI-MEMORY/1 ({}): {}", entry.key, entry.value);
+        Some(crate::domain::types::tick_result::EngineTickResult {
+            frame_index,
+            outcome: crate::domain::types::runtime::EngineTickOutcome::Completed,
+            active_model: active_model.to_string(),
+            is_fallback_model: false,
+            is_slash_command: false,
+            composed_prompt: raw_prompt.to_string(),
+            response: reply,
+            tool_results: Vec::new(),
+            safe_to_retry: Some(true),
+            duration_ms: now_ms().saturating_sub(started_ms),
+            receipt: None,
+        })
     }
 
     pub fn set_desktop_bridge(&self, bridge: Option<Arc<dyn IDesktopBridge>>) {

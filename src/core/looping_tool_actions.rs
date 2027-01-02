@@ -416,6 +416,19 @@ impl ToolRegistry {
                     "[INDEPENDENT VERIFICATION REQUEST · LOOPING ENGINEER]\nWorkstream: {} ({})\nActive Cycle: #{}\nRequester: {}\nChanged Files: {:?}\nScope: {:?}\nSummary: {}\n\nVerify independently (never trust implementer self-claims): reproduce original failure, test boundary/regression behavior, run meow-joy/tests, and return an E4 VerificationReceipt.",
                     ws.title, ws.id, ws.active_cycle_number, actor, changed, ws.allowed_scopes, summary
                 );
+                let strict_scope = !changed.is_empty();
+                disp.governor().admit_delegated_job(
+                    heav3ns_shield::DelegationInterface::LoopingVerification,
+                    &actor,
+                    target_verifier,
+                    &prompt,
+                    &changed,
+                    strict_scope,
+                    1,
+                    None,
+                    false,
+                    true,
+                )?;
                 let job = disp.enqueue_bot_job(
                     BotJobPayload {
                         bot_id: target_verifier.to_string(),
@@ -430,6 +443,7 @@ impl ToolRegistry {
                         ],
                         handed_off_from_bot_id: Some(actor.clone()),
                         owned_files: changed.clone(),
+                        enforce_strict_scope: strict_scope,
                         ..BotJobPayload::default()
                     },
                     25,

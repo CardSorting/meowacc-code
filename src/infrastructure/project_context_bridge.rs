@@ -167,13 +167,14 @@ impl IProjectContextBridge for FileProjectContextBridge {
         let mut snap = self.load_unlocked(&slug);
         snap.project_id = slug.clone();
         snap.epoch = snap.epoch.saturating_add(1);
-        let clean_brief = clip(brief, 600);
+        let _delib_provenance = heav3ns_shield::EpistemicState::Provisional;
+        let clean_brief = clip(&heav3ns_shield::strip_trojan_unicode(brief), 600);
         if !clean_brief.is_empty() {
             snap.brief = clean_brief.clone();
             let _ = upsert_knowledge_fact_unlocked(&mut snap, "scope:brief", &clean_brief, "team-builder", None, None, KnowledgeStatus::Active);
         }
         for raw in decisions {
-            let clean = clip(&raw, 200);
+            let clean = clip(&heav3ns_shield::strip_trojan_unicode(&raw), 200);
             if clean.is_empty() { continue; }
             // Keyed decision syntax `key: value` automatically supersedes older revisions of the same key!
             if let Some((k_part, v_part)) = clean.split_once(':') {
@@ -378,14 +379,14 @@ impl IProjectContextBridge for FileProjectContextBridge {
 
         let declared_non_empty = !merged_artifacts.is_empty()
             || snap.work_records.iter().find(|r| r.id == record_id).is_some_and(|r| !r.artifacts.is_empty());
-        let finality = if !resolved_hashes.is_empty() {
+        let verified_file_changes = !resolved_hashes.is_empty();
+        let finality = if verified_file_changes {
             WorkFinality::ReceiptVerified
         } else if declared_non_empty && ws_root.is_some() {
             // Prose-over-proof guard: declared artifacts exist neither in CAS diff nor on disk!
             WorkFinality::UnverifiedProse
-        } else if clean_turn.is_some() {
-            WorkFinality::ReceiptVerified
         } else {
+            // Zero-artifact turns without empirical disk hashes stay Provisional (never forged ReceiptVerified).
             WorkFinality::Provisional
         };
 
@@ -719,6 +720,13 @@ fn format_bridge_delta_from_ref(
             format!("DONE({}) '{}' by {}{}", r.finality.as_str(), r.title, r.owner_bot_id, files)
         }).collect();
     if !completed.is_empty() { lines.push(format!("Already Completed (DO NOT REDO): {}", completed.join("; "))); }
+    let provisional_completed: Vec<String> = snap.work_records.iter().rev()
+        .filter(|r| r.status == BridgeWorkStatus::Completed && r.finality == WorkFinality::Provisional && r.epoch > since_epoch)
+        .take(4).map(|r| {
+            let files = if r.artifacts.is_empty() { String::new() } else { format!(" [files: {}]", r.artifacts.join(", ")) };
+            format!("PROVISIONAL '{}' by {}{}", r.title, r.owner_bot_id, files)
+        }).collect();
+    if !provisional_completed.is_empty() { lines.push(format!("Provisional Completed (VERIFY ON DISK): {}", provisional_completed.join("; "))); }
     let now = now_ms();
     let active: Vec<String> = snap.work_records.iter().rev()
         .filter(|r| r.status == BridgeWorkStatus::InProgress && r.owner_bot_id != consumer_bot_id && now.saturating_sub(r.updated_at_ms) < STALE_IN_PROGRESS_CLAIM_MS)
@@ -728,6 +736,12 @@ fn format_bridge_delta_from_ref(
         }).collect();
     if !active.is_empty() { lines.push(format!("Active Sibling Claims (DO NOT DUPLICATE): {}", active.join("; "))); }
     if lines.len() <= 1 { return None; }
-    let body: String = lines.join("\n").chars().take(max_chars.max(256)).collect();
-    Some((snap.epoch, body))
+    let raw_body: String = lines.join("\n").chars().take(max_chars.max(256)).collect();
+    let fenced = heav3ns_shield::wrap_with_epistemic_fence(
+        &format!("project_bridge:{}", snap.project_id),
+        heav3ns_shield::EpistemicProvenanceTier::Inferred,
+        &["workspace_disk_truth".to_string()],
+        &raw_body,
+    );
+    Some((snap.epoch, fenced))
 }

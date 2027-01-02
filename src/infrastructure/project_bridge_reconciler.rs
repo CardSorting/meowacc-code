@@ -157,14 +157,16 @@ pub(crate) fn upsert_knowledge_fact_unlocked(
     let value_hash = sha256_hex(value.as_bytes())[..16].to_string();
     let evidence_clean = evidence_hash.map(|h| clip(h, 64)).filter(|h| !h.is_empty());
 
-    // Idempotent no-op if latest active revision already matches both value_hash and evidence_hash.
+    // Idempotent no-op if latest active revision already matches both value_hash and evidence_hash
+    // (increments assertion_count without ever promoting provenance_tier — EO-001 Article 2).
     if let Some(latest) = snap
         .knowledge_entries
-        .iter()
+        .iter_mut()
         .rev()
         .find(|e| e.fact_key == fact_key && e.status == status)
     {
         if latest.value_hash == value_hash && latest.evidence_hash == evidence_clean {
+            latest.assertion_count = latest.assertion_count.saturating_add(1);
             return None;
         }
     }
@@ -189,11 +191,21 @@ pub(crate) fn upsert_knowledge_fact_unlocked(
         prev.updated_at_ms = now;
     }
 
+    let provenance_tier = if evidence_clean.is_some() {
+        heav3ns_shield::EpistemicState::Verified
+    } else if status == KnowledgeStatus::UserOverridden {
+        heav3ns_shield::EpistemicState::Observed
+    } else {
+        heav3ns_shield::EpistemicState::Provisional
+    };
+
     let entry_epoch = snap.epoch;
     snap.knowledge_entries.push(BridgeKnowledgeEntry {
         fact_key,
         revision: next_rev,
         status,
+        provenance_tier,
+        assertion_count: 1,
         value,
         value_hash,
         source_bot_id: clip(source_bot_id, 64),

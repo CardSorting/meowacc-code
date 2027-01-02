@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.1.55] - 2027-01-02
+
+### Security, Hardening & Multi-Agent Containment
+- **Embedded `heav3ns-shield v0.2.0` Epistemic & Orchestration Guard**: Added standalone `#![forbid(unsafe_code)]`, 5-Zone Joyzoned `crates/heav3ns-shield` crate with zero-bloat `--no-default-features` runtime embedding (`0 MB` binary size overhead) and a 33-rule semantic AST scanner (`100/100 A+ SOVEREIGN`).
+- **Epistemic Context Fencing & Provenance Grounding**: Wrapped shared blackboard deltas, project bridge deltas, session settlements, upstream swarm summaries, and hydrated assistant history in XML-escaped `<epistemic_context>` trust fences; detached workspace blackboard tools from `ProjectScoped` specialists; stopped `Provisional` work and zero-artifact turns from forging `ReceiptVerified` completion; added additive `provenance_tier` (`EpistemicState`) and Trojan Unicode sanitization across docs grounding and contract screening.
+- **Unified Delegation Governance & Durable Silent-Loop Containment**: Routed MCP, JSON-RPC, executive, and looping delegation entrypoints through centralized `OrchestrationGovernor` admission (`admit_delegated_job`) with strict write scopes, dynamic bot prompt/posture screening, and bounded interactive turn permits; added cross-session durable loop containment (`ShieldOperatingMode::ObservationOnly` default), BLAKE3 tamper seals, non-destructive blackboard contract TTL/quarantine, and independent reviewer enforcement for architectural decisions and verified patterns.
+- **macOS Native App**: Bundled `heav3ns-micro v1.1.55` inside Developer-ID-signed `MEOWACC.app v16.5.54` (build `1704`).
+
+---
+
 ## [1.1.54] - 2027-01-01
 
 ### Added & Improved

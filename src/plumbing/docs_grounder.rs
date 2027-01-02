@@ -352,21 +352,23 @@ pub fn synthesize_sovereign_docs_brief(
         extract_governance_and_roadmap(&keywords, sources);
     let verification_commands = build_grounded_verification_commands(owned_files, &keywords, sources);
     let arbiter_doctrine_present = sources.arbiter_md.is_some_and(|s| !s.trim().is_empty());
-    let rendered = render_grounded_docs_markdown(&GroundedRenderSpec {
-        role,
-        allowed_zones: &allowed_zones,
-        required_docs_count: required_docs.len(),
-        wiki_chapters: &wiki_chapters,
-        adrs: &adrs,
-        playbooks: &playbooks,
-        matched_docs: &matched_docs,
-        constitutional_laws: &constitutional_laws,
-        kb_symptoms: &kb_symptoms,
-        postmortems: &postmortems,
-        active_roadmap_items: &active_roadmap_items,
-        verification_commands: &verification_commands,
-        arbiter_doctrine_present,
-    });
+    let rendered = heav3ns_shield::strip_trojan_unicode(&render_grounded_docs_markdown(
+        &GroundedRenderSpec {
+            role,
+            allowed_zones: &allowed_zones,
+            required_docs_count: required_docs.len(),
+            wiki_chapters: &wiki_chapters,
+            adrs: &adrs,
+            playbooks: &playbooks,
+            matched_docs: &matched_docs,
+            constitutional_laws: &constitutional_laws,
+            kb_symptoms: &kb_symptoms,
+            postmortems: &postmortems,
+            active_roadmap_items: &active_roadmap_items,
+            verification_commands: &verification_commands,
+            arbiter_doctrine_present,
+        },
+    ));
     if arbiter_doctrine_present && !matched_docs.iter().any(|d| d == "arbiter.md") {
         matched_docs.push("arbiter.md".to_string());
     }

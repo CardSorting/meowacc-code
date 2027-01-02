@@ -1,7 +1,7 @@
 <!-- [LAYER: UI] -->
 # HEAV3NS-MICRO Documentation — The Sovereign Intelligence Architecture
 
-Public open-source documentation for **HEAV3NS-MICRO** (`v1.1.54` · native `MEOWACC.app` · standalone **`410.1 KB` `heav3ns-edge`**), the Rust runtime of **[`HEAV3NS — The Sovereign Intelligence Architecture`](../doc.md)** (`HEAV3NS-MICRO`, `SPIDER`, `REWIND`, `BROCCOLI`, `SYNTHETIC SWARM`, `COMPUTER USE`, `THE HARNESS`), structured under the **MEOW-JOY** 5-Zone Joyzoning architecture (`PLUMBING`, `DOMAIN`, `INFRASTRUCTURE`, `CORE`, `UI`). Organized using the **Diátaxis + Institutional Memory** architecture ([ADR-0009](adr/0009-diataxis-documentation-and-knowledge-governance.md)).
+Public open-source documentation for **HEAV3NS-MICRO** (`v1.1.55` · native `MEOWACC.app` · standalone **`410.1 KB` `heav3ns-edge`**), the Rust runtime of **[`HEAV3NS — The Sovereign Intelligence Architecture`](../doc.md)** (`HEAV3NS-MICRO`, `SPIDER`, `REWIND`, `BROCCOLI`, `SYNTHETIC SWARM`, `COMPUTER USE`, `THE HARNESS`), structured under the **MEOW-JOY** 5-Zone Joyzoning architecture (`PLUMBING`, `DOMAIN`, `INFRASTRUCTURE`, `CORE`, `UI`). Organized using the **Diátaxis + Institutional Memory** architecture ([ADR-0009](adr/0009-diataxis-documentation-and-knowledge-governance.md)).
 
 <p align="center">
   <a href="../doc.md">Sovereign Charter (doc.md)</a> ·
@@ -40,11 +40,11 @@ Public open-source documentation for **HEAV3NS-MICRO** (`v1.1.54` · native `MEO
 
 ![What You Actually Feel — Verified Speed and Safety on Your Own Hardware](visuals/heav3ns_verified_speed_safety_v2.0.0.jpg)
 
-*Reproducible open-source verification figures (`v1.1.54`) across the Rust runtime, standalone `410.1 KB` `heav3ns-edge`, native macOS Swift/AppKit client, and zero-key offline benchmarks.*
+*Reproducible open-source verification figures (`v1.1.55`) across the Rust runtime, standalone `410.1 KB` `heav3ns-edge`, native macOS Swift/AppKit client, and zero-key offline benchmarks.*
 
 | Metric | Value | Source |
 | :--- | :--- | :--- |
-| Crate version | **1.1.54** (`2021` edition · `full` · `headless-edge` · standalone `heav3ns-edge` **`410.1 KB` / `wasm32`** · headless probe **`< 1 ms`**) | [`Cargo.toml`](../Cargo.toml) · [`crates/heav3ns-edge/Cargo.toml`](../crates/heav3ns-edge/Cargo.toml) |
+| Crate version | **1.1.55** (`2021` edition · `full` · `headless-edge` · standalone `heav3ns-edge` **`410.1 KB` / `wasm32`** · headless probe **`< 1 ms`**) | [`Cargo.toml`](../Cargo.toml) · [`crates/heav3ns-edge/Cargo.toml`](../crates/heav3ns-edge/Cargo.toml) |
 | Sovereign Intelligence Pillars | **7** (`HEAV3NS-MICRO`, `SPIDER`, `REWIND`, `BROCCOLI`, `SYNTHETIC SWARM`, `COMPUTER USE`, `THE HARNESS`) | [`doc.md`](../doc.md) · [`papers/ascendant-intelligence.md`](papers/ascendant-intelligence.md) |
 | Canonical architectural zones | **5** (`PLUMBING`, `DOMAIN`, `INFRASTRUCTURE`, `CORE`, `UI`) | [`stability.config.json`](../stability.config.json) |
 | Architectural conformance | **`0` files > 800 lines** · **`0` Joyzoning violations** · **`0` production `src/ui/ -> infrastructure` edges** · **`100.0%` Repo Rot Index** | [`docs/PROJECT_MAP.md`](PROJECT_MAP.md) · `node bin/meow-joy.mjs check . --rot --theme zenith` |

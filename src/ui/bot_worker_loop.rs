@@ -727,8 +727,17 @@ fn settle_bot_job_outcome(
         let _ = ctx.engine.job_queue().fail_claim(job_id, claim_token, "BotExecutionFailed", &msg, Some(code.to_string()));
         still_retrying = ctx.engine.job_queue().get_job(job_id).is_some_and(|j| !j.state.is_terminal());
         // G184: Only surface a permanent Blackboard blocker once all retry attempts are exhausted.
+        // Sanitize error summary & attribute to `orchestration-governor` so raw bot failure prose
+        // can never smuggle Trojan Unicode or prompt-injection payloads onto the shared blackboard.
         if !still_retrying {
-            let _ = ctx.engine.blackboard().post_contract(&payload.bot_id, "blocker", &format!("Job Failed: {}", payload.title), &format!("job={job_id} | {msg}"), payload.owned_files.clone());
+            let safe_msg = heav3ns_shield::strip_trojan_unicode(&msg);
+            let _ = ctx.engine.blackboard().post_contract(
+                "orchestration-governor",
+                "blocker",
+                &format!("Job Failed: {}", payload.title),
+                &format!("bot={} | job={job_id} | {safe_msg}", payload.bot_id),
+                payload.owned_files.clone(),
+            );
             ctx.emit_blackboard_changed();
         }
     }

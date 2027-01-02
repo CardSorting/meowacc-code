@@ -154,12 +154,16 @@ pub struct OrchestrationGovernor {
     runaways_terminated_total: AtomicU64,
     zombies_swept_total: AtomicU64,
     dag_zombies_cancelled_total: AtomicU64,
-    tribunal_blocks_total: AtomicU64,
+    pub(crate) tribunal_blocks_total: AtomicU64,
     ping_pong_blocks_total: AtomicU64,
-    spawn_storm_blocks_total: AtomicU64,
+    pub(crate) spawn_storm_blocks_total: AtomicU64,
     activity_seq: AtomicU64,
     activity_notify: Arc<Notify>,
     activity_log: BotActivityLog,
+    /// Durable EO-001 Phase 4 silent-loop containment ledger (defaults to `ObservationOnly`).
+    pub(crate) loop_containment: Mutex<heav3ns_shield::DurableLoopContainmentLedger>,
+    /// Durable cross-session handoff ring, artifact flip-flop, and claim-echo tracker (`SLD-001..005`).
+    pub(crate) loop_tracker: Mutex<heav3ns_shield::CrossSessionLoopTracker>,
 }
 
 impl Default for OrchestrationGovernor {
@@ -186,6 +190,10 @@ impl OrchestrationGovernor {
             activity_seq: AtomicU64::new(0),
             activity_notify: Arc::new(Notify::new()),
             activity_log: BotActivityLog::default(),
+            loop_containment: Mutex::new(heav3ns_shield::DurableLoopContainmentLedger::new(
+                heav3ns_shield::ShieldOperatingMode::ObservationOnly,
+            )),
+            loop_tracker: Mutex::new(heav3ns_shield::CrossSessionLoopTracker::new()),
         }
     }
 

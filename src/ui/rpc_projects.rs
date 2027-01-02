@@ -483,6 +483,14 @@ pub(crate) fn dispatch_projects_rpc(
             // and the user replies with a clear go-ahead ("looks good, go", "launch", etc.),
             // seamlessly launch the team right inside the same conversation!
             if project.phase == StudioProjectPhase::Proposed && is_user_launch_approval(&prompt) {
+                if !heav3ns_shield::detect_trojan_unicode_positions(&project.brief).is_empty() {
+                    err_resp(
+                        ctx.stdout_lock,
+                        ctx.req_id,
+                        "PROJECT_BRIEF_TROJAN_UNICODE_REJECTED: Proposed project brief contains hidden Trojan/bidi Unicode characters; inspect and sanitize before launch.",
+                    );
+                    return true;
+                }
                 let _ = roster.append_thread_message(
                     &project.thread_key,
                     SessionMessage::new(Role::User, prompt.clone()),

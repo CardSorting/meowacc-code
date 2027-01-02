@@ -157,6 +157,7 @@ pub mod orchestration_cohesion;
 pub mod orchestration_cohesion_tests;
 pub mod orchestration_activity_log;
 pub mod orchestration_governor;
+pub mod firebreak_governor_bridge;
 pub mod editorial_audit_tool;
 pub mod editorial_auditor_factory;
 pub mod game_assets;

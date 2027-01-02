@@ -297,7 +297,43 @@ impl IPragmatismGuardEngine for PragmatismGuardEngine {
         let combined = format!("{title}\n{summary}");
         let ast = parse_reasoning(&combined);
 
+        // CTG-005 (All Categories — blocker, architecture, decision, api, contract):
+        // Reject Trojan Unicode smuggling or prompt-injection attempts on EVERY category!
+        if !heav3ns_shield::detect_trojan_unicode_positions(&combined).is_empty() {
+            let reason = format!(
+                "Refusing Blackboard contract '{title}' in category '{category}': contains hidden Trojan/bidi/zero-width Unicode steering characters."
+            );
+            self.prompt_injection_blocks.fetch_add(1, Ordering::Relaxed);
+            self.record_block(bot_id, "BLACKBOARD_TROJAN_UNICODE_REJECTED", &reason);
+            return Self::decision_from_ast(
+                PragmatismVerdict::RejectPromptInjection,
+                "BLACKBOARD_TROJAN_UNICODE_REJECTED",
+                reason,
+                &ast,
+                None,
+            );
+        }
+        if let Some(sig) = crate::plumbing::pragmatism_lexicon::parse_prompt_injection(&combined) {
+            let reason = format!(
+                "Refusing Blackboard contract '{title}' in category '{category}': detected prompt injection / delimiter escape signature '{sig}'."
+            );
+            self.prompt_injection_blocks.fetch_add(1, Ordering::Relaxed);
+            self.record_block(bot_id, "BLACKBOARD_PROMPT_INJECTION_REJECTED", &reason);
+            return Self::decision_from_ast(
+                PragmatismVerdict::RejectPromptInjection,
+                "BLACKBOARD_PROMPT_INJECTION_REJECTED",
+                reason,
+                &ast,
+                None,
+            );
+        }
+
+        let is_governed_cat = category.eq_ignore_ascii_case("blocker")
+            || category.eq_ignore_ascii_case("architecture")
+            || category.eq_ignore_ascii_case("decision")
+            || category.eq_ignore_ascii_case("api");
         if pol.block_speculative_blockers
+            && is_governed_cat
             && category.eq_ignore_ascii_case("blocker")
             && ast.hard_proof_clauses == 0
             && (ast.speculative_clauses > 0 || ast.redundant_defense_clauses > 0)

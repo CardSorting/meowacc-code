@@ -9,12 +9,11 @@ use crate::core::engine::AgentEngine;
 use crate::domain::interfaces::IBotJobDispatcher;
 use crate::domain::types::bot_kanban_types::BotKanbanColumn;
 use crate::domain::types::bot_types::{
-    BotHierarchyTier, BotJobPayload, BotProfile, BotRoutineSpec, BOT_GUI_LOCK_RESOURCE,
-    DEFAULT_ROUTINE_CIRCUIT_BREAKER_LIMIT,
+    BotJobPayload, BotRoutineSpec, BOT_GUI_LOCK_RESOURCE, DEFAULT_ROUTINE_CIRCUIT_BREAKER_LIMIT,
 };
 use crate::domain::types::messages::{Role, SessionMessage};
 use crate::domain::types::overlay_types::OverlaySessionState;
-use crate::domain::types::runtime::{CancellationToken, EngineTickInput, ExecutionPosture};
+use crate::domain::types::runtime::{CancellationToken, EngineTickInput};
 use crate::plumbing::hash_and_math::{lock_unpoison, now_ms};
 use crate::plumbing::tenant_stream_seal::{segregated_job_thread_key, TenantStreamLane};
 use crate::ui::worker_handlers::{emit_jsonl_line, emit_seq_event};
@@ -88,95 +87,9 @@ pub(crate) fn dispatch_bots_rpc(
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("bot-{}", now_ms()));
             let existing = roster.get_bot(&id);
-            let raw_name = params.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-            let name = match raw_name.map(str::to_string).or_else(|| existing.as_ref().map(|b| b.name.clone())) {
-                Some(n) => n,
-                None => { err_resp(stdout_lock, req_id, "BOT_NAME_REQUIRED: bot name cannot be empty"); return true; }
-            };
-            let role = params.get("role").and_then(Value::as_str).map(str::to_string).or_else(|| existing.as_ref().map(|b| b.role.clone())).unwrap_or_else(|| "Shared-computer autonomous teammate".to_string());
-            let system_prompt = params.get("systemPrompt").and_then(Value::as_str).map(str::to_string).or_else(|| existing.as_ref().map(|b| b.system_prompt.clone())).unwrap_or_else(|| format!("You are {name}, a local teammate bot sharing this Mac."));
-            let posture = params.get("posture").and_then(Value::as_str).and_then(ExecutionPosture::parse_label).or_else(|| existing.as_ref().map(|b| b.default_posture)).unwrap_or(ExecutionPosture::AutoReview);
-            let tier = existing.as_ref().map(|b| b.tier).unwrap_or(BotHierarchyTier::Specialist);
-            let profile = BotProfile {
-                id: id.clone(),
-                name,
-                role,
-                system_prompt,
-                tier,
-                reports_to: params
-                    .get("reportsTo")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| existing.as_ref().and_then(|b| b.reports_to.clone())),
-                hired_by: params
-                    .get("hiredBy")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| existing.as_ref().and_then(|b| b.hired_by.clone())),
-                mission_id: params
-                    .get("missionId")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| existing.as_ref().and_then(|b| b.mission_id.clone())),
-                avatar_symbol: params
-                    .get("avatarSymbol")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| existing.as_ref().map(|b| b.avatar_symbol.clone()))
-                    .unwrap_or_else(|| "cpu".to_string()),
-                accent_hex: params
-                    .get("accentHex")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| existing.as_ref().map(|b| b.accent_hex.clone()))
-                    .unwrap_or_else(|| "#F0AD92".to_string()),
-                profile_id: params
-                    .get("profileId")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| existing.as_ref().map(|b| b.profile_id.clone()))
-                    .unwrap_or_else(|| "joyzoning-architect".to_string()),
-                default_posture: posture,
-                model_override: params
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| existing.as_ref().and_then(|b| b.model_override.clone())),
-                provider_override: params
-                    .get("provider")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| existing.as_ref().and_then(|b| b.provider_override.clone())),
-                workspace_path: params
-                    .get("workspacePath")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or_else(|| existing.as_ref().and_then(|b| b.workspace_path.clone())),
-                skills: params
-                    .get("skills")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .or_else(|| existing.as_ref().map(|b| b.skills.clone()))
-                    .unwrap_or_default(),
-                allow_gui_control: params
-                    .get("allowGuiControl")
-                    .and_then(Value::as_bool)
-                    .or_else(|| existing.as_ref().map(|b| b.allow_gui_control))
-                    .unwrap_or(false),
-                paused: params
-                    .get("paused")
-                    .and_then(Value::as_bool)
-                    .or_else(|| existing.as_ref().map(|b| b.paused))
-                    .unwrap_or(false),
-                built_in: existing.as_ref().is_some_and(|b| b.built_in),
-                created_at_ms: existing.as_ref().map(|b| b.created_at_ms).unwrap_or(0),
-                updated_at_ms: now_ms(),
-                routines: existing.map(|b| b.routines).unwrap_or_default(),
+            let profile = match crate::ui::rpc_bots_firebreak::build_screened_rpc_bot_profile(params, existing, id) {
+                Ok(p) => p,
+                Err(msg) => { err_resp(stdout_lock, req_id, &msg); return true; }
             };
             match roster.upsert_bot(profile) {
                 Ok(saved) => {
@@ -280,6 +193,40 @@ pub(crate) fn dispatch_bots_rpc(
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default();
+            let owned_files: Vec<String> = params
+                .get("ownedFiles")
+                .or_else(|| params.get("files"))
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+            let strict_scope = !owned_files.is_empty();
+            let mission_id = params
+                .get("missionId")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let handed_off_from = params
+                .get("handedOffFromBotId")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let delegation_depth = params
+                .get("delegationDepth")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32;
+            if let Err(admit_err) = dispatcher.governor().admit_delegated_job(
+                heav3ns_shield::DelegationInterface::RpcBotsEnqueue,
+                handed_off_from.as_deref().unwrap_or("studio-main"),
+                &bot_id,
+                &prompt,
+                &owned_files,
+                strict_scope,
+                delegation_depth,
+                mission_id.as_deref(),
+                requires_gui,
+                true,
+            ) {
+                err_resp(stdout_lock, req_id, &admit_err);
+                return true;
+            }
             let payload = BotJobPayload {
                 bot_id: bot_id.clone(),
                 title,
@@ -293,25 +240,12 @@ pub(crate) fn dispatch_bots_rpc(
                 tags,
                 routine_id: None,
                 repeat_interval_ms: None,
-                handed_off_from_bot_id: params
-                    .get("handedOffFromBotId")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                mission_id: params
-                    .get("missionId")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                delegation_depth: params
-                    .get("delegationDepth")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as u32,
+                handed_off_from_bot_id: handed_off_from,
+                mission_id,
+                delegation_depth,
                 is_ceo_closeout: false,
-                owned_files: params
-                    .get("ownedFiles")
-                    .or_else(|| params.get("files"))
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-                    .unwrap_or_default(),
+                owned_files,
+                enforce_strict_scope: strict_scope,
                 depends_on_job_ids: params
                     .get("dependsOnJobIds")
                     .and_then(Value::as_array)
@@ -436,7 +370,13 @@ pub(crate) fn dispatch_bots_rpc(
             };
             let conversational_only = params.get("conversationalOnly").and_then(Value::as_bool).unwrap_or(bot_id == "ceo-parent");
             let bot = if conversational_only { crate::domain::types::studio_project_types::direct_conversational_majo_profile_for_session(&raw_bot, &raw_bot.id, &engine.studio_projects().direct_chat_workspace_dir()) } else { raw_bot };
-            let turn_lock = bot_pool.interactive_turn_lock(&bot.id);
+            let (turn_lock, turn_permit) = match bot_pool.try_admit_interactive_turn(&bot.id) {
+                Ok(admitted) => admitted,
+                Err(msg) => {
+                    err_resp(stdout_lock, req_id, &msg);
+                    return true;
+                }
+            };
             let pool_bg = Arc::clone(bot_pool);
             let out_bg = Arc::clone(stdout_lock);
             let seq_bg = Arc::clone(event_seq);
@@ -455,6 +395,7 @@ pub(crate) fn dispatch_bots_rpc(
                 json!({ "accepted": true, "botId": bot.id, "threadId": format!("bot:{}", bot.id) }),
             );
             tokio::spawn(async move {
+                let _permit = turn_permit;
                 // G177: Serialize interactive turns per tenant bot so rapid user chats never race mid-turn.
                 let _turn_guard = turn_lock.lock_owned().await;
                 let isolated_engine = pool_bg.engine_for_bot(&bot);
@@ -683,6 +624,17 @@ pub(crate) fn dispatch_bots_rpc(
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default();
+            let prag = crate::domain::interfaces::IPragmatismGuardEngine::evaluate_blackboard_contract(
+                crate::core::pragmatism_guard_engine::shared_pragmatism_guard().as_ref(),
+                bot_id,
+                category,
+                title,
+                summary,
+            );
+            if prag.verdict.is_blocked() {
+                err_resp(stdout_lock, req_id, &format!("{}: {}", prag.code, prag.reason));
+                return true;
+            }
             match engine.blackboard().post_contract(bot_id, category, title, summary, files) {
                 Ok(contract) => {
                     let snap = engine.blackboard().snapshot();

@@ -594,16 +594,29 @@ impl AutopilotOrchestrator {
                                     operational_plan_id: None,
                                 })
                         });
+                    let rem_prompt = format!(
+                        "[CEO EXECUTIVE REMEDIATION — Mission `{mid}`]\n\
+                         Assessment `{}` issued disposition `Remediate`.\n\
+                         Unmet criteria: {:?}\nSummary: {}\n\
+                         Decompose bounded remediation tasks to satisfy the original mandate.",
+                        assessment.id, failed_ids, assessment.summary
+                    );
+                    let _ = self.dispatcher.governor().admit_delegated_job(
+                        heav3ns_shield::DelegationInterface::ExecutiveMandate,
+                        DEFAULT_CEO_BOT_ID,
+                        DEFAULT_PM_BOT_ID,
+                        &rem_prompt,
+                        &[],
+                        false,
+                        1,
+                        Some(&mid),
+                        false,
+                        true,
+                    );
                     let payload = BotJobPayload {
                         bot_id: DEFAULT_PM_BOT_ID.to_string(),
                         title: format!("CEO Remediation Mandate ({mid})"),
-                        prompt: format!(
-                            "[CEO EXECUTIVE REMEDIATION — Mission `{mid}`]\n\
-                             Assessment `{}` issued disposition `Remediate`.\n\
-                             Unmet criteria: {:?}\nSummary: {}\n\
-                             Decompose bounded remediation tasks to satisfy the original mandate.",
-                            assessment.id, failed_ids, assessment.summary
-                        ),
+                        prompt: rem_prompt,
                         thread_id: format!("bot:{DEFAULT_PM_BOT_ID}"),
                         tags: vec!["autopilot".to_string(), "ceo-remediation".to_string(), mid.clone()],
                         handed_off_from_bot_id: Some(DEFAULT_CEO_BOT_ID.to_string()),

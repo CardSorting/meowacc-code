@@ -117,7 +117,7 @@ impl AgentEngine {
                 anchors,
                 sha256: sha[..16].to_string(),
                 token_estimate: estimate_text_tokens(&ckpt_msg.content),
-                pinned: true,
+                pinned: false,
                 created_at_ms: now_ts,
                 last_accessed_ms: now_ts,
                 ttl_ms: DEFAULT_CONTEXT_BATCH_TTL_MS,
@@ -460,8 +460,16 @@ impl AgentEngine {
             .iter()
             .filter_map(|d| {
                 completed.get(d).map(|r| {
-                    let bounded = truncate_text_to_token_budget(&r.response, 900);
-                    format!("- [{} ({})]: {}", r.id, r.role, bounded)
+                    let bounded = truncate_text_to_token_budget(&r.response, 750);
+                    let artifact_hash =
+                        heav3ns_shield::blake3_hex(r.response.as_bytes())[..12].to_string();
+                    let raw = format!("- [{} ({}) | hash={artifact_hash}]: {bounded}", r.id, r.role);
+                    heav3ns_shield::wrap_with_epistemic_fence(
+                        &format!("swarm_dep:{}", r.id),
+                        heav3ns_shield::EpistemicProvenanceTier::ReportedInPriorWork,
+                        &["workspace_disk_truth".to_string()],
+                        &raw,
+                    )
                 })
             })
             .collect()

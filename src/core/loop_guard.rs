@@ -34,6 +34,8 @@ struct FileTurnState {
 #[derive(Debug, Clone, Default)]
 pub struct AntiThrashTracker {
     files: HashMap<PathBuf, FileTurnState>,
+    /// Durable cross-session flip-flop tracker surviving per-turn `reset()` (`SLD-003`).
+    cross_session: heav3ns_shield::CrossSessionLoopTracker,
     pub noop_writes_elided: u64,
     pub soft_hints_emitted: u64,
 }
@@ -41,6 +43,25 @@ pub struct AntiThrashTracker {
 impl AntiThrashTracker {
     pub fn reset(&mut self) {
         self.files.clear();
+    }
+
+    /// Records a cross-session artifact hash so `A -> B -> A` oscillations across separate turns
+    /// or bots are detected even after per-turn `reset()` clears turn-local file state (`SLD-003`).
+    pub fn record_cross_session_mutation(
+        &mut self,
+        path: &Path,
+        session_id: &str,
+        bot_id: &str,
+        state_hash: &str,
+        timestamp_ms: u64,
+    ) -> heav3ns_shield::LoopBreakVerdict {
+        self.cross_session.record_artifact_state(
+            &path.to_string_lossy(),
+            session_id,
+            bot_id,
+            state_hash,
+            timestamp_ms,
+        )
     }
 
     /// Clears cached read-span tracking for `path` when an external edit or fresh disk read

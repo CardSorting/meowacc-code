@@ -7,8 +7,9 @@ use crate::domain::interfaces::{
     IStorageDrManager, IWorkspaceBlackboard, IWorkspaceBlackboardAdapter,
 };
 use crate::domain::types::blackboard_types::{
-    BlackboardContract, BlackboardMutationRecord, BlackboardSnapshot, MAX_BLACKBOARD_CONTRACTS,
-    MAX_BLACKBOARD_ENTRY_CHARS, MAX_BLACKBOARD_MUTATIONS,
+    BlackboardContract, BlackboardMutationRecord, BlackboardSnapshot,
+    DEFAULT_BLACKBOARD_CONTRACT_TTL_MS, MAX_BLACKBOARD_CONTRACTS, MAX_BLACKBOARD_ENTRY_CHARS,
+    MAX_BLACKBOARD_MUTATIONS,
 };
 use crate::infrastructure::workspace_state_dir::{migrate_legacy_file_if_missing, resolve_workspace_runtime_dir, write_atomic_private};
 use crate::plumbing::bot_coordination::{is_documentation_path, is_source_code_path};
@@ -113,15 +114,25 @@ impl IWorkspaceBlackboard for FileWorkspaceBlackboard {
             let mut st = lock_unpoison(&self.state);
             st.epoch = st.epoch.saturating_add(1);
             let epoch = st.epoch;
+            let now = now_ms();
+            let clean_bot = clip_str(bot_id, 64);
+            let is_human_gov = matches!(clean_bot.as_str(), "studio-main" | "orchestration-governor");
             let c = BlackboardContract {
                 id: format!("ctr-{epoch}"),
                 epoch,
-                bot_id: clip_str(bot_id, 64),
+                bot_id: clean_bot,
                 category: clean_cat,
                 title: clean_title,
                 summary: clean_summary,
                 files: clean_files,
-                updated_at_ms: now_ms(),
+                updated_at_ms: now,
+                mission_id: None,
+                expires_at_ms: if is_human_gov {
+                    None
+                } else {
+                    Some(now.saturating_add(DEFAULT_BLACKBOARD_CONTRACT_TTL_MS))
+                },
+                quarantined: false,
                 resolved: false,
                 resolved_by: None,
                 resolution_note: None,
@@ -381,11 +392,17 @@ impl IWorkspaceBlackboard for FileWorkspaceBlackboard {
         if st.epoch <= since_epoch {
             return None;
         }
+        let now = now_ms();
         let mut lines = Vec::new();
         let new_contracts: Vec<&BlackboardContract> = st
             .contracts
             .iter()
-            .filter(|c| c.epoch > since_epoch && c.bot_id != bot_id)
+            .filter(|c| {
+                c.epoch > since_epoch
+                    && c.bot_id != bot_id
+                    && !c.quarantined
+                    && c.expires_at_ms.is_none_or(|exp| now < exp)
+            })
             .rev()
             .take(6)
             .collect();
@@ -443,8 +460,18 @@ impl IWorkspaceBlackboard for FileWorkspaceBlackboard {
             st.epoch,
             lines.join("\n")
         );
+        let fence_budget = crate::plumbing::pragmatism_lexicon::MAX_BLACKBOARD_DELTA_CHARS
+            .saturating_sub(240)
+            .max(256);
+        let clipped_inner = clip_str(&raw_delta, fence_budget);
+        let fenced = heav3ns_shield::wrap_with_epistemic_fence(
+            "workspace_blackboard_delta",
+            heav3ns_shield::EpistemicProvenanceTier::ReportedInPriorWork,
+            &["workspace_disk_truth".to_string()],
+            &clipped_inner,
+        );
         let bounded_delta = clip_str(
-            &raw_delta,
+            &fenced,
             crate::plumbing::pragmatism_lexicon::MAX_BLACKBOARD_DELTA_CHARS,
         );
         Some((st.epoch, bounded_delta))
@@ -455,6 +482,7 @@ impl IWorkspaceBlackboard for FileWorkspaceBlackboard {
         if st.contracts.is_empty() && st.code_mutations_since_doc_sync == 0 {
             return None;
         }
+        let now = now_ms();
         let mut out = format!("[PINNED BLACKBOARD CONTRACTS — epoch {}]\n", st.epoch);
         // Doc-drift obligation is emitted FIRST so `max_chars` clipping can never drop it (`G17`).
         if st.code_mutations_since_doc_sync > 0 {
@@ -469,12 +497,17 @@ impl IWorkspaceBlackboard for FileWorkspaceBlackboard {
                     .join(", ")
             ));
         }
-        // Unresolved blockers emitted right after doc-drift, clipped per entry so 1 verbose blocker cannot evict everything else.
+        // Unresolved non-expired, non-quarantined blockers emitted right after doc-drift.
         for c in st
             .contracts
             .iter()
             .rev()
-            .filter(|c| !c.resolved && c.category.eq_ignore_ascii_case("blocker"))
+            .filter(|c| {
+                !c.resolved
+                    && !c.quarantined
+                    && c.expires_at_ms.is_none_or(|exp| now < exp)
+                    && c.category.eq_ignore_ascii_case("blocker")
+            })
             .take(4)
         {
             let short_sum = clip_str(
@@ -487,7 +520,12 @@ impl IWorkspaceBlackboard for FileWorkspaceBlackboard {
             .contracts
             .iter()
             .rev()
-            .filter(|c| !c.resolved && !c.category.eq_ignore_ascii_case("blocker"))
+            .filter(|c| {
+                !c.resolved
+                    && !c.quarantined
+                    && c.expires_at_ms.is_none_or(|exp| now < exp)
+                    && !c.category.eq_ignore_ascii_case("blocker")
+            })
             .take(8)
         {
             let short_sum = clip_str(
@@ -497,7 +535,41 @@ impl IWorkspaceBlackboard for FileWorkspaceBlackboard {
             out.push_str(&format!("- {}: {}\n", c.title, short_sum));
         }
         let clipped: String = out.chars().take(max_chars.max(256)).collect();
-        Some(clipped)
+        let fenced = heav3ns_shield::wrap_with_epistemic_fence(
+            "workspace_blackboard_anchor",
+            heav3ns_shield::EpistemicProvenanceTier::ReportedInPriorWork,
+            &["workspace_disk_truth".to_string()],
+            &clipped,
+        );
+        Some(fenced)
+    }
+}
+
+impl FileWorkspaceBlackboard {
+    /// Non-destructive stale contract quarantine sweep (`MEM-005` / EO-001 Article 5):
+    /// marks expired unresolved agent contracts as `quarantined = true` without deleting bytes.
+    pub fn quarantine_stale_unverified_memory(&self, now_ts_ms: u64) -> usize {
+        let (count, snap) = {
+            let mut st = lock_unpoison(&self.state);
+            let mut q = 0usize;
+            for c in &mut st.contracts {
+                if !c.resolved
+                    && !c.quarantined
+                    && c.expires_at_ms.is_some_and(|exp| now_ts_ms >= exp)
+                {
+                    c.quarantined = true;
+                    q += 1;
+                }
+            }
+            if q > 0 {
+                st.epoch = st.epoch.saturating_add(1);
+            }
+            (q, st.clone())
+        };
+        if count > 0 {
+            let _ = self.persist(&snap);
+        }
+        count
     }
 }
 

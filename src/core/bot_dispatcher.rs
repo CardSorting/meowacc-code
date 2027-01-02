@@ -510,18 +510,23 @@ impl BotJobDispatcher {
             .map(|r| now.saturating_add(r.interval_ms.max(5_000)));
         let updated = self
             .roster
-            .record_routine_outcome(bot_id, routine_id, succeeded, next_at, error)?;
+            .record_routine_outcome(bot_id, routine_id, succeeded, next_at, error.clone())?;
         if let Some(ref r) = updated {
-            if !r.paused {
+            let (containment_halted, containment) =
+                crate::core::firebreak_governor_bridge::evaluate_routine_containment(
+                    &self.governor,
+                    bot_id,
+                    r,
+                    succeeded,
+                    error.as_deref(),
+                    now,
+                );
+            if !r.paused && !containment_halted {
                 let _ = self.schedule_routine_next_tick(r, false);
             } else {
                 self.record_audit(
-                    "routine_circuit_breaker_tripped",
-                    json!({
-                        "botId": bot_id,
-                        "routineId": routine_id,
-                        "consecutiveFailures": r.consecutive_failures
-                    }),
+                    if containment_halted { "routine_epistemic_containment_tripped" } else { "routine_circuit_breaker_tripped" },
+                    json!({ "botId": bot_id, "routineId": routine_id, "consecutiveFailures": r.consecutive_failures, "containmentCategory": containment.category, "probableCause": containment.probable_cause }),
                     true,
                 );
             }

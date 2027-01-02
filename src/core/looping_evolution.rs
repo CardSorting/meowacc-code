@@ -685,17 +685,48 @@ impl LoopingEngineerEngine {
     }
 
     /// Appends a verified entry to the persistent Self-Evolution Engineering Knowledge Base.
-    /// Methodology revisions require an independent reviewer distinct from the author (Section 4).
+    /// Methodology revisions, architectural decisions, and verified patterns require an independent
+    /// reviewer distinct from the author (either explicitly supplied or backed by a passed,
+    /// non-regressing independent `VerificationReceipt` on the linked workstream — `MEM-002`).
     pub fn record_knowledge_entry(
         &self,
-        entry: KnowledgeEntry,
+        mut entry: KnowledgeEntry,
     ) -> Result<EngineeringKnowledgeBase, String> {
         let _guard = lock_unpoison(&self.state_lock);
-        if entry.kind == KnowledgeEntryKind::MethodologyRevision {
-            let reviewer = entry.reviewer_id.as_deref().unwrap_or("").trim();
+        if matches!(
+            entry.kind,
+            KnowledgeEntryKind::MethodologyRevision
+                | KnowledgeEntryKind::ArchitecturalDecision
+                | KnowledgeEntryKind::VerifiedPattern
+        ) {
+            let mut reviewer = entry.reviewer_id.as_deref().unwrap_or("").trim().to_string();
+            if reviewer.is_empty() {
+                if let Some(ref ws_id) = entry.workstream_id {
+                    if let Ok(Some(ws)) = self.store.load_workstream(ws_id) {
+                        if let Some(indep) = ws
+                            .cycle_history
+                            .iter()
+                            .rev()
+                            .flat_map(|c| c.verification_receipts.iter())
+                            .find(|r| {
+                                r.passed
+                                    && !r.regression_detected
+                                    && !r.verifier_id.trim().is_empty()
+                                    && !r
+                                        .verifier_id
+                                        .trim()
+                                        .eq_ignore_ascii_case(entry.author_id.trim())
+                            })
+                        {
+                            reviewer = indep.verifier_id.clone();
+                            entry.reviewer_id = Some(reviewer.clone());
+                        }
+                    }
+                }
+            }
             if reviewer.is_empty() || reviewer.eq_ignore_ascii_case(entry.author_id.trim()) {
                 return Err(
-                    "LOOPING_METHODOLOGY_REVIEW_REQUIRED: Self-evolution methodology revisions require an independent reviewer distinct from the author."
+                    "LOOPING_METHODOLOGY_REVIEW_REQUIRED: Self-evolution methodology revisions, architectural decisions, and verified patterns require an independent reviewer distinct from the author."
                         .to_string(),
                 );
             }

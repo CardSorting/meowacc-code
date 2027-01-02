@@ -472,32 +472,8 @@ impl AgentEngine {
             };
         }
 
-        let trimmed_prompt = input.prompt.trim();
-        if let Some(fact) = trimmed_prompt
-            .strip_prefix("remember:")
-            .or_else(|| trimmed_prompt.strip_prefix("Remember:"))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let entry = self
-                .memory
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .save_memory(format!("fact_{}", now_ms()), fact, "fact");
-            let reply = format!("Saved to LUMI-MEMORY/1 ({}): {}", entry.key, entry.value);
-            return EngineTickResult {
-                frame_index,
-                outcome: EngineTickOutcome::Completed,
-                active_model: cfg.model_name,
-                is_fallback_model: false,
-                is_slash_command: false,
-                composed_prompt: input.prompt,
-                response: reply,
-                tool_results: Vec::new(),
-                safe_to_retry: Some(true),
-                duration_ms: now_ms().saturating_sub(started_ms),
-                receipt: None,
-            };
+        if let Some(res) = self.try_handle_direct_remember(&input.prompt, frame_index, started_ms, &cfg.model_name) {
+            return res;
         }
 
         let turn_num = {

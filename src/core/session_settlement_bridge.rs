@@ -150,7 +150,13 @@ pub fn build_session_settlement_digest(engine: &AgentEngine, bot_id: &str) -> Op
                 return None;
             }
             let body = format!("[PROJECT SETTLEMENT: project={project_id} ep={}] {}", snap.epoch, parts.join(" | "));
-            return Some(body.chars().take(560).collect());
+            let bounded: String = body.chars().take(420).collect();
+            return Some(heav3ns_shield::wrap_with_epistemic_fence(
+                &format!("project_settlement:{project_id}"),
+                heav3ns_shield::EpistemicProvenanceTier::ReportedInPriorWork,
+                &["workspace_disk_truth".to_string()],
+                &bounded,
+            ));
         }
         ContextScope::WorkspaceGlobal => {}
     }
@@ -248,7 +254,13 @@ pub fn build_session_settlement_digest(engine: &AgentEngine, bot_id: &str) -> Op
         return None;
     }
     let body = format!("[SESSION SETTLEMENT & LIVE AWARENESS] {}", parts.join(" | "));
-    Some(body.chars().take(560).collect())
+    let bounded: String = body.chars().take(420).collect();
+    Some(heav3ns_shield::wrap_with_epistemic_fence(
+        "session_settlement_awareness",
+        heav3ns_shield::EpistemicProvenanceTier::ReportedInPriorWork,
+        &["workspace_disk_truth".to_string()],
+        &bounded,
+    ))
 }
 
 /// Unified Computer Use context snapshot connecting desktop driver, Chrome CDP / Tier-2 fallback,

@@ -1,0 +1,18 @@
+# [LAYER: INFRASTRUCTURE]
+# HEAV3NS-SHIELD Self-Audit Configuration (excludes only rule-pattern catalog and scanner
+# definition files that intentionally enumerate anti-contagion patterns for detection).
+profile = "library"
+include_tests = false
+check_architectural_invariants = false
+fail_on = "high"
+
+exclude_paths = [
+  "target",
+  ".git",
+  "src/domain/rules_catalog.rs",
+  "src/plumbing/scan_types.rs",
+  "src/plumbing/code_scanner.rs",
+  "src/plumbing/defense_collector.rs",
+  "src/plumbing/rust_ast_scanner.rs",
+  "src/plumbing/markdown_and_state_scanner.rs",
+]

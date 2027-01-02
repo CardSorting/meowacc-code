@@ -31,9 +31,10 @@ pub enum WorkFinality {
 
 impl WorkFinality {
     /// Returns `true` if this finality tier is authoritative enough to short-circuit duplicate work.
+    /// EO-001 Phase Two: unverified `Provisional` or `UnverifiedProse` claims NEVER block work.
     #[inline]
     pub const fn blocks_duplicate_work(self) -> bool {
-        matches!(self, Self::Provisional | Self::ReceiptVerified | Self::Finalized)
+        matches!(self, Self::ReceiptVerified | Self::Finalized)
     }
 
     #[inline]
@@ -82,6 +83,10 @@ pub struct BridgeKnowledgeEntry {
     pub fact_key: String,
     pub revision: u64,
     pub status: KnowledgeStatus,
+    #[serde(default)]
+    pub provenance_tier: heav3ns_shield::EpistemicState,
+    #[serde(default)]
+    pub assertion_count: u32,
     pub value: String,
     pub value_hash: String,
     pub source_bot_id: String,

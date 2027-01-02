@@ -134,9 +134,24 @@ pub(crate) fn handle_mcp_delegate(ctx: &McpContext, args: &Value) -> (Value, boo
             if target.paused { return mcp_err(format!("BOT_PAUSED: bot '{bot_id}' is paused; resume it with heav3ns_bot_pause(paused=false) first")); }
             if requires_gui && !target.allow_gui_control { return mcp_err(format!("GUI_CONTROL_DENIED: bot '{bot_id}' does not have allowGuiControl enabled")); }
             let title = Some(str_arg(args, "title")).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| objective.chars().take(72).collect());
-            let owned_files = args.get("ownedFiles").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            let owned_files: Vec<String> = args.get("ownedFiles").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
             let idemp = Some(str_arg(args, "idempotencyKey")).filter(|s| !s.is_empty()).map(str::to_string);
-            let payload = BotJobPayload { bot_id: bot_id.to_string(), title, prompt: objective.to_string(), thread_id: format!("bot:{bot_id}"), requires_gui, workspace_path: ws_path.clone(), owned_files, ..Default::default() };
+            let strict_scope = !owned_files.is_empty();
+            if let Err(admit_err) = dispatcher.governor().admit_delegated_job(
+                heav3ns_shield::DelegationInterface::McpDelegate,
+                "mcp",
+                bot_id,
+                objective,
+                &owned_files,
+                strict_scope,
+                1,
+                None,
+                requires_gui,
+                true,
+            ) {
+                return mcp_err(admit_err);
+            }
+            let payload = BotJobPayload { bot_id: bot_id.to_string(), title, prompt: objective.to_string(), thread_id: format!("bot:{bot_id}"), requires_gui, workspace_path: ws_path.clone(), owned_files, enforce_strict_scope: strict_scope, ..Default::default() };
             let priority = args.get("priority").and_then(Value::as_i64).unwrap_or(0).clamp(-100, 100) as i32;
             match dispatcher.enqueue_bot_job(payload, priority, 0, 2, idemp) {
                 Ok(job) => {
@@ -175,6 +190,17 @@ pub(crate) fn handle_mcp_bot_mgmt(ctx: &McpContext, name: &str, args: &Value) ->
             let id = Some(str_arg(args, "id")).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("bot-{}", now_ms()));
             let role = Some(str_arg(args, "role")).filter(|s| !s.is_empty()).unwrap_or("Shared-computer autonomous teammate").to_string();
             let system_prompt = Some(str_arg(args, "systemPrompt")).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("You are {bot_name}, a local teammate bot sharing this Mac."));
+            if !heav3ns_shield::detect_trojan_unicode_positions(&system_prompt).is_empty() {
+                return mcp_err("BOT_PROMPT_TROJAN_UNICODE_REJECTED: systemPrompt contains hidden Trojan/bidi/zero-width Unicode characters".to_string());
+            }
+            let prag = crate::domain::interfaces::IPragmatismGuardEngine::evaluate_prompt_injection(
+                crate::core::pragmatism_guard_engine::shared_pragmatism_guard().as_ref(),
+                "mcp",
+                &system_prompt,
+            );
+            if prag.verdict.is_blocked() {
+                return mcp_err(format!("{}: {}", prag.code, prag.reason));
+            }
             let profile = BotProfile {
                 id, name: bot_name.to_string(), role, system_prompt,
                 tier: BotHierarchyTier::Specialist, reports_to: Some("project-manager".to_string()), hired_by: Some("mcp".to_string()),
@@ -219,8 +245,23 @@ pub(crate) fn handle_mcp_bot_mgmt(ctx: &McpContext, name: &str, args: &Value) ->
             if requires_gui && !target.allow_gui_control { return mcp_err(format!("GUI_CONTROL_DENIED: bot '{bot_id}' does not have allowGuiControl enabled")); }
             let ws_path = match validate_optional_workspace(ctx, args) { Ok(p) => p, Err(e) => return mcp_err(e) };
             let title = Some(str_arg(args, "title")).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| prompt.chars().take(72).collect());
-            let owned_files = args.get("ownedFiles").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-            let payload = BotJobPayload { bot_id: bot_id.to_string(), title, prompt: prompt.to_string(), thread_id: format!("bot:{bot_id}"), requires_gui, workspace_path: ws_path, owned_files, ..Default::default() };
+            let owned_files: Vec<String> = args.get("ownedFiles").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            let strict_scope = !owned_files.is_empty();
+            if let Err(admit_err) = dispatcher.governor().admit_delegated_job(
+                heav3ns_shield::DelegationInterface::McpEnqueueJob,
+                "mcp",
+                bot_id,
+                prompt,
+                &owned_files,
+                strict_scope,
+                1,
+                None,
+                requires_gui,
+                true,
+            ) {
+                return mcp_err(admit_err);
+            }
+            let payload = BotJobPayload { bot_id: bot_id.to_string(), title, prompt: prompt.to_string(), thread_id: format!("bot:{bot_id}"), requires_gui, workspace_path: ws_path, owned_files, enforce_strict_scope: strict_scope, ..Default::default() };
             let priority = args.get("priority").and_then(Value::as_i64).unwrap_or(0).clamp(-100, 100) as i32;
             match dispatcher.enqueue_bot_job(payload, priority, 0, 2, None) { Ok(job) => { ctx.worker_wake.notify_waiters(); mcp_ok(json!({ "job": job })) }, Err(e) => mcp_err(e) }
         }

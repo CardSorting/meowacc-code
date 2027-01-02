@@ -1,0 +1,46 @@
+# [LAYER: INFRASTRUCTURE]
+[package]
+name = "heav3ns-shield"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88.0"
+description = "Standalone, memory-safe Rust library and semantic AST-backed CLI scanner for HEAV3NS-MICRO combating IC-001 Inference Contagion, non-regression epistemic loops, and unsafe multi-agent project invitations."
+license = "Apache-2.0"
+readme = "README.md"
+keywords = ["security", "agents", "inference-contagion", "static-analysis", "heav3ns"]
+categories = ["development-tools", "command-line-utilities"]
+
+[lib]
+name = "heav3ns_shield"
+path = "src/lib.rs"
+
+[[bin]]
+name = "heav3ns-shield"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+default = ["scanner", "cli"]
+scanner = ["dep:ignore", "dep:proc-macro2", "dep:quote", "dep:rayon", "dep:regex", "dep:syn"]
+cli = ["scanner", "dep:clap"]
+
+[dependencies]
+blake3 = "1.8"
+clap = { version = "4.6", features = ["derive"], optional = true }
+ignore = { version = "0.4", optional = true }
+proc-macro2 = { version = "1", features = ["span-locations"], optional = true }
+quote = { version = "1", optional = true }
+rayon = { version = "1.12", optional = true }
+regex = { version = "1.10", optional = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+syn = { version = "2", features = ["full", "visit"], optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
