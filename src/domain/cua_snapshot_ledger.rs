@@ -254,6 +254,48 @@ impl CuaSnapshotLedger {
         (stored, changed_indices, removed_tokens, incremental)
     }
 
+    /// Zero-snapshot-clone token resolution returning only `(pid, window_id, UiElement)`
+    /// without deep-cloning all elements & element tokens of the containing `CuaStoredSnapshot`.
+    pub fn resolve_token_metadata(
+        &self,
+        session_id: &str,
+        token: &str,
+    ) -> Result<(u32, String, UiElement), CuaTokenError> {
+        let (snap_id, idx_str) = token.split_once(':').ok_or(CuaTokenError::InvalidFormat)?;
+        if !snap_id.starts_with('s')
+            || snap_id.len() != 9
+            || !snap_id[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(CuaTokenError::InvalidFormat);
+        }
+        let idx: usize = idx_str.parse().map_err(|_| CuaTokenError::InvalidFormat)?;
+        for ((sess, _), lane) in &self.lanes {
+            if sess != session_id {
+                continue;
+            }
+            if let Some(snap) = lane.iter().find(|s| s.snapshot_id == snap_id) {
+                let el = snap
+                    .elements
+                    .get(idx)
+                    .cloned()
+                    .ok_or(CuaTokenError::ElementNotFound)?;
+                return Ok((snap.pid, snap.window_id.clone(), el));
+            }
+        }
+        if self.retired_set.contains(snap_id) {
+            let current: Vec<String> = self
+                .lanes
+                .iter()
+                .filter(|((s, _), _)| s == session_id)
+                .filter_map(|(_, q)| q.back().map(|s| s.snapshot_id.clone()))
+                .collect();
+            return Err(CuaTokenError::Stale {
+                current_snapshots: current,
+            });
+        }
+        Err(CuaTokenError::UnknownSnapshot)
+    }
+
     /// Resolves an opaque `s<8hex>:<idx>` token strictly within `session_id`, distinguishing
     /// malformed tokens, retired/stale snapshots (returning `current_snapshots`), and unknown IDs.
     pub fn resolve_token(
@@ -313,6 +355,25 @@ impl CuaSnapshotLedger {
         self.revisions
             .get(&(pid, window_id.to_string()))
             .map(|(_, r)| *r)
+    }
+
+    /// Tenant-aware revision lookup: prefers the latest snapshot revision observed within
+    /// `session_id` (or its active browser surface) before falling back to shared physical window
+    /// revision (`current_revision_any_pid`), preventing cross-scope revision pollution.
+    pub fn current_revision_for_scope(&self, session_id: &str, window_id: &str) -> Option<u64> {
+        let scope_cow = normalize_scope_key_cow(session_id);
+        if let Some((surf_id, _, rev)) = self.active_browser_surfaces.get(scope_cow.as_ref()) {
+            if surf_id == window_id && *rev > 0 {
+                return Some(*rev);
+            }
+        }
+        let lane_rev = self
+            .lanes
+            .iter()
+            .filter(|((sess, win), _)| sess.eq_ignore_ascii_case(scope_cow.as_ref()) && win == window_id)
+            .filter_map(|(_, q)| q.back().map(|s| s.ui_tree_revision))
+            .max();
+        lane_rev.or_else(|| self.current_revision_any_pid(window_id))
     }
 
     /// Resolves the highest monotonic revision recorded for `window_id` across any native `pid`,

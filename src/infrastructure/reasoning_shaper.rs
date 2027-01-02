@@ -217,7 +217,13 @@ pub(crate) fn apply_chat_completions_reasoning_controls(
         if is_off {
             payload["thinking"] = json!({ "type": "disabled" });
         } else {
-            let cloud_eff = if is_max { "max" } else { "high" };
+            let cloud_eff = if is_max {
+                "max"
+            } else if is_high || is_med {
+                "high"
+            } else {
+                "low"
+            };
             payload["reasoning_effort"] = json!(cloud_eff);
             payload["thinking"] = json!({ "type": "enabled" });
         }
@@ -322,7 +328,13 @@ pub(crate) fn apply_chat_completions_reasoning_controls(
         if is_off {
             payload["chat_template_kwargs"] = json!({ "thinking": false });
         } else {
-            let n_eff = if is_max { "max" } else { "high" };
+            let n_eff = if is_max {
+                "max"
+            } else if is_high || is_med {
+                "high"
+            } else {
+                "low"
+            };
             payload["chat_template_kwargs"] =
                 json!({ "thinking": true, "reasoning_effort": n_eff });
         }

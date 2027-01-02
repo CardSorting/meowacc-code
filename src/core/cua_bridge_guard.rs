@@ -15,10 +15,6 @@ use crate::domain::cua_snapshot_ledger::{CuaCaptureRecord, CuaTokenError};
 use crate::domain::types::computer_use_types::UiElement;
 use crate::domain::types::overlay_types::DesktopBridgeRequest;
 use crate::domain::types::runtime::CancellationToken;
-use crate::plumbing::cua_form_planner::{
-    extract_form_entities, normalize_form_title, plan_form_actions, FormElement, FormEntity,
-    FormPlanAction,
-};
 use crate::plumbing::cua_hardening::{
     enforce_delivery_target, plan_cursor_trajectory, sanitize_reserved_args, CuaDeliveryMode,
     CursorMotionStyle, CursorMotionTiming,
@@ -178,10 +174,10 @@ impl ToolRegistry {
             .filter(|t| t.starts_with('s') && t.len() >= 11 && t.as_bytes().get(9) == Some(&b':'))
         {
             let ledger = lock_unpoison(&self.cua_snapshot_ledger);
-            match ledger.resolve_token(&session_id, tok) {
-                Ok((snap, el)) => {
-                    resolved_pid = Some(snap.pid);
-                    resolved_win = Some(snap.window_id.clone());
+            match ledger.resolve_token_metadata(&session_id, tok) {
+                Ok((pid, win_id, el)) => {
+                    resolved_pid = Some(pid);
+                    resolved_win = Some(win_id);
                     let cx = el.bounds[0] as f64 + (el.bounds[2] as f64 / 2.0);
                     let cy = el.bounds[1] as f64 + (el.bounds[3] as f64 / 2.0);
                     args.entry("x".to_string()).or_insert_with(|| json!(cx));
@@ -532,6 +528,7 @@ impl ToolRegistry {
                             if resp.ok {
                                 lock_unpoison(&self.display_state)
                                     .sync_from_native_observation(&resp.payload);
+                                let _ = self.sync_display_snapshot_revision();
                             }
                         }
                     }
@@ -586,134 +583,9 @@ impl ToolRegistry {
                 }
             }
             "plan_form" | "fill_form" => {
-                let allow_submit = args
-                    .get("allow_submit")
-                    .or_else(|| args.get("submit"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let mut entities: Vec<FormEntity> = args
-                    .get("entities")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok())
-                    .unwrap_or_default();
-                if entities.is_empty() {
-                    if let Some(raw) = args.get("raw_text").or_else(|| args.get("text")).and_then(Value::as_str) {
-                        entities = extract_form_entities(raw);
-                    }
-                }
-                let (form_title, elements) = {
-                    let disp = lock_unpoison(&self.display_state);
-                    let active = disp
-                        .windows
-                        .iter()
-                        .find(|w| w.id == disp.active_window_id)
-                        .or_else(|| disp.windows.first());
-                    match active {
-                        Some(w) => {
-                            let els: Vec<FormElement> = w
-                                .elements
-                                .iter()
-                                .enumerate()
-                                .map(|(idx, e)| FormElement {
-                                    index: idx,
-                                    element_token: format!("s{:08x}:{idx}", disp.frame_seq.max(1)),
-                                    role: e.role.clone(),
-                                    title: e.label.clone(),
-                                    value: Some(e.value.clone()),
-                                })
-                                .collect();
-                            (w.title.clone(), els)
-                        }
-                        None => (String::new(), Vec::new()),
-                    }
-                };
-                let decisions = plan_form_actions(&elements, &entities, allow_submit)
-                    .map_err(|e| e.to_string())?;
-                let mut executed = Vec::new();
-                let mut settlement_claim_id = None;
-                if act == "fill_form" {
-                    let guard = match self.claim_cua_mutating_action("fill_form", args) {
-                        Ok(g) => g,
-                        Err(dedup) => return Ok(Some(dedup)),
-                    };
-                    settlement_claim_id = Some(guard.claim().claim_id.clone());
-                    let live_bridge = self.desktop_bridge().filter(|b| b.is_connected());
-                    for d in &decisions {
-                        match d.action {
-                            FormPlanAction::Fill => {
-                                if let Some(val) = d.entity_index.and_then(|i| entities.get(i)) {
-                                    if let Some(ref bridge) = live_bridge {
-                                        static FORM_SEQ: AtomicU64 = AtomicU64::new(1);
-                                        let req = DesktopBridgeRequest {
-                                            request_id: format!("form-fill-{}-{}", now_ms(), FORM_SEQ.fetch_add(1, Ordering::Relaxed)),
-                                            action: "fill".to_string(),
-                                            params: json!({ "som_id": d.element.index + 1, "text": val.value, "delivery_mode": "background_preferred" }),
-                                            timeout_ms: 5_000,
-                                            exclude_overlay_self: true,
-                                            gui_lock_token: self.active_gui_lock_token().map(|(t, _)| t),
-                                            fencing_epoch: self.active_gui_lock_token().map(|(_, e)| e),
-                                        };
-                                        let b_clone = std::sync::Arc::clone(bridge);
-                                        let c_clone = cancel_token.cloned();
-                                        let resp = tokio::task::spawn_blocking(move || b_clone.execute_native(req, c_clone.as_ref()))
-                                            .await
-                                            .map_err(|e| format!("fill_form bridge join error: {e}"))??;
-                                        if !resp.ok {
-                                            return Err(resp.error.unwrap_or_else(|| "fill_form native step failed".into()));
-                                        }
-                                        executed.push(resp.payload);
-                                    } else {
-                                        let res = lock_unpoison(&self.display_state).execute_action(&json!({
-                                            "action": "fill",
-                                            "som_id": d.element.index + 1,
-                                            "text": val.value
-                                        }))?;
-                                        executed.push(res);
-                                    }
-                                }
-                            }
-                            FormPlanAction::Check | FormPlanAction::Click => {
-                                if let Some(ref bridge) = live_bridge {
-                                    static FORM_CLICK_SEQ: AtomicU64 = AtomicU64::new(1);
-                                    let req = DesktopBridgeRequest {
-                                        request_id: format!("form-click-{}-{}", now_ms(), FORM_CLICK_SEQ.fetch_add(1, Ordering::Relaxed)),
-                                        action: "click".to_string(),
-                                        params: json!({ "som_id": d.element.index + 1, "delivery_mode": "background_preferred" }),
-                                        timeout_ms: 5_000,
-                                        exclude_overlay_self: true,
-                                        gui_lock_token: self.active_gui_lock_token().map(|(t, _)| t),
-                                        fencing_epoch: self.active_gui_lock_token().map(|(_, e)| e),
-                                    };
-                                    let b_clone = std::sync::Arc::clone(bridge);
-                                    let c_clone = cancel_token.cloned();
-                                    let resp = tokio::task::spawn_blocking(move || b_clone.execute_native(req, c_clone.as_ref()))
-                                        .await
-                                        .map_err(|e| format!("fill_form bridge join error: {e}"))??;
-                                    if !resp.ok {
-                                        return Err(resp.error.unwrap_or_else(|| "fill_form native click failed".into()));
-                                    }
-                                    executed.push(resp.payload);
-                                } else {
-                                    let res = lock_unpoison(&self.display_state).execute_action(&json!({
-                                        "action": "click",
-                                        "som_id": d.element.index + 1
-                                    }))?;
-                                    executed.push(res);
-                                }
-                            }
-                            FormPlanAction::RequireApproval | FormPlanAction::Skip => {}
-                        }
-                    }
-                    guard.settle(true, executed.len().max(1), false, &format!("fill_form:{}", normalize_form_title(&form_title)));
-                }
-                Ok(Some(json!({
-                    "action": act,
-                    "formTitle": normalize_form_title(&form_title),
-                    "allowSubmit": allow_submit,
-                    "decisions": decisions,
-                    "executedCount": executed.len(),
-                    "settlementClaimId": settlement_claim_id,
-                    "executed": executed
-                })))
+                return Ok(Some(
+                    self.dispatch_cua_form_action(act, args, cancel_token).await?,
+                ));
             }
             "parse_visual_regions" => {
                 let min_conf = args

@@ -353,8 +353,14 @@ final class RuntimeClient {
     func request(_ method: String, params: [String: Any] = [:], id: String = UUID().uuidString, completion: @escaping (Result<[String: Any], Error>) -> Void = { _ in }) {
         let control = Self.controls.contains(method)
         let discovery = Self.discoveries.contains(method)
-        if discovery && callbacks.values.filter({ Self.discoveries.contains($0.method) }).count >= 40 {
-            completion(.failure(RuntimeFailure(message: "Discovery is busy. Try again shortly; task controls and navigation remain available.", acceptanceUnknown: false))); return
+        if discovery {
+            var activeDiscovery = 0
+            for pending in callbacks.values where Self.discoveries.contains(pending.method) {
+                activeDiscovery += 1
+                if activeDiscovery >= 40 {
+                    completion(.failure(RuntimeFailure(message: "Discovery is busy. Try again shortly; task controls and navigation remain available.", acceptanceUnknown: false))); return
+                }
+            }
         }
         guard process?.isRunning == true, !closed, callbacks.count < (control ? 64 : 56), callbacks[id] == nil, let writer else {
             completion(.failure(RuntimeFailure(message: "MEOWACC is unavailable or has too many pending requests. Your draft is preserved.", acceptanceUnknown: false))); return
@@ -386,7 +392,11 @@ final class RuntimeClient {
             timer.setEventHandler { [weak self] in self?.expireRequests() }
             deadlineTimer = timer; timer.resume()
         }
-        deadlineTimer?.schedule(deadline: callbacks.values.map(\.deadline).min() ?? .distantFuture)
+        var earliest: DispatchTime = .distantFuture
+        for pending in callbacks.values where pending.deadline < earliest {
+            earliest = pending.deadline
+        }
+        deadlineTimer?.schedule(deadline: earliest)
     }
     private func expireRequests() {
         let now = DispatchTime.now()
@@ -504,24 +514,6 @@ final class RuntimeClient {
                 if message["type"] as? String == "project.state" {
                     guard let payload = message["payload"] as? [String: Any], self.validResult(payload, for: "project.status"), payload["revision"] is NSNumber else { self.fail("MEOWACC sent an invalid app state. Reconnect to check its status."); return }
                 }
-                if message["type"] as? String == "desktop.exec", let payload = message["payload"] as? [String: Any] {
-                    let reqId = payload["requestId"] as? String ?? ""
-                    let started = Date()
-                    if let handler = self.onDesktopExec {
-                        handler(payload) { [weak self] reply in
-                            let elapsedMs = Int(Date().timeIntervalSince(started) * 1000)
-                            let ok = reply["ok"] as? Bool ?? true
-                            let outPayload = (reply["payload"] as? [String: Any]) ?? reply
-                            let err = reply["error"] as? String
-                            let app = reply["observedApp"] as? String ?? (outPayload["app"] as? String)
-                            let win = reply["observedWindow"] as? String ?? (outPayload["windowTitle"] as? String)
-                            self?.sendDesktopResult(requestId: reqId, ok: ok, payload: outPayload, error: err, durationMs: elapsedMs, observedApp: app, observedWindow: win)
-                        }
-                    } else {
-                        self.sendDesktopResult(requestId: reqId, ok: false, error: "overlay_desktop_driver_not_attached")
-                    }
-                    continue
-                }
                 if message["type"] as? String == "auth.browserUrl",
                    let payload = message["payload"] as? [String: Any],
                    let raw = payload["url"] as? String {
@@ -569,11 +561,19 @@ final class RuntimeClient {
             return actions.allSatisfy { ($0["actionId"] as? String).map { !$0.isEmpty && $0.utf8.count <= 256 } == true && ($0["commandFingerprint"] as? String).map { $0.count == 64 && $0.allSatisfy(\.isHexDigit) } == true && ["running", "unconfirmed"].contains($0["status"] as? String ?? "") && $0["updatedAt"] is NSNumber && $0["ownerActive"] is Bool }
         case "command.actionReconcile": return result["reconciled"] as? Bool == true && result["actionId"] is String && ["completed", "failed"].contains(result["outcome"] as? String ?? "")
         case "snapshot", "history.list":
-            guard let runs = result["runs"] as? [[String: Any]], runs.count <= 64, runs.allSatisfy(validRun),
-                  Set(runs.compactMap { $0["id"] as? String }).count == runs.count else { return false }
+            guard let runs = result["runs"] as? [[String: Any]], runs.count <= 64 else { return false }
+            var seenRunIDs = Set<String>()
+            seenRunIDs.reserveCapacity(runs.count)
+            var activeCount = 0
+            for run in runs {
+                guard validRun(run), let id = run["id"] as? String, seenRunIDs.insert(id).inserted else { return false }
+                if !WalkthroughProjection.terminal.contains(run["state"] as? String ?? "") {
+                    activeCount += 1
+                }
+            }
             if method == "snapshot" {
                 if let sequence = result["seq"], !Self.validSequence(sequence) { return false }
-                guard runs.filter({ !WalkthroughProjection.terminal.contains($0["state"] as? String ?? "") }).count <= queueLimit + 1 else { return false }
+                guard activeCount <= queueLimit + 1 else { return false }
             }
             return true
         case "task.cancel", "task.cancelAll": return result["requested"] as? Bool == true

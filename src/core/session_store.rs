@@ -358,6 +358,18 @@ impl SessionCompactor {
         (SessionMessage::new(Role::User, content), checkpoint_id)
     }
 
+    /// Zero-clone owned fast path: returns `messages` unchanged with **0 allocations** when already
+    /// within `available_input_tokens`, avoiding the redundant second full-history clone on every LLM round.
+    pub fn truncate_to_token_budget_owned(
+        messages: Vec<SessionMessage>,
+        available_input_tokens: usize,
+    ) -> Vec<SessionMessage> {
+        if estimate_messages_tokens(&messages) <= available_input_tokens {
+            return messages;
+        }
+        Self::truncate_to_token_budget(&messages, available_input_tokens)
+    }
+
     pub fn truncate_to_token_budget(
         messages: &[SessionMessage],
         available_input_tokens: usize,
@@ -524,6 +536,18 @@ impl SessionStore {
         &self.messages
     }
 
+    /// Counts logical user turns in active `messages` (excluding synthetic runtime envelopes),
+    /// so `cfg.max_turns` triggers on real multi-turn history rather than 15-round single turns.
+    pub fn logical_turn_count(&self) -> usize {
+        self.messages
+            .iter()
+            .filter(|m| {
+                m.role == Role::User
+                    && !crate::domain::provider_failover::is_synthetic_runtime_user_message(&m.content)
+            })
+            .count()
+    }
+
     #[inline]
     pub fn transcript(&self) -> &[SessionMessage] {
         &self.transcript
@@ -561,25 +585,22 @@ impl SessionStore {
     }
 
     /// Persistently prunes older base64 screenshot payloads from both active `messages` and
-    /// `transcript` (keeping only the `keep_recent` most recent screenshots) to prevent runaway
-    /// session RAM and token bloat during long Computer-Use runs.
+    /// `transcript` in-place (**0 heap allocations** when no excess screenshots exist).
     pub fn prune_older_screenshots(&mut self, keep_recent: usize) -> usize {
-        let mut msg_contents: Vec<String> = self.messages.iter().map(|m| m.content.clone()).collect();
-        let pruned_msgs =
-            crate::plumbing::cua_hardening::prune_older_base64_screenshots(&mut msg_contents, keep_recent);
-        if pruned_msgs > 0 {
-            for (m, updated) in self.messages.iter_mut().zip(msg_contents.into_iter()) {
-                m.content = updated;
-            }
-        }
-        let mut tx_contents: Vec<String> = self.transcript.iter().map(|m| m.content.clone()).collect();
-        let pruned_tx =
-            crate::plumbing::cua_hardening::prune_older_base64_screenshots(&mut tx_contents, keep_recent);
-        if pruned_tx > 0 {
-            for (m, updated) in self.transcript.iter_mut().zip(tx_contents.into_iter()) {
-                m.content = updated;
-            }
-        }
+        let pruned_msgs = crate::plumbing::cua_wire_fastpath::prune_older_screenshots_in_place(
+            &mut self.messages,
+            |m| m.content.as_str(),
+            |m| &mut m.content,
+            keep_recent,
+            0,
+        );
+        let pruned_tx = crate::plumbing::cua_wire_fastpath::prune_older_screenshots_in_place(
+            &mut self.transcript,
+            |m| m.content.as_str(),
+            |m| &mut m.content,
+            keep_recent,
+            0,
+        );
         if pruned_msgs > 0 || pruned_tx > 0 {
             self.rebuild_arena();
         }
@@ -587,46 +608,39 @@ impl SessionStore {
     }
 
     /// Hysteresis-gated screenshot pruning keeping messages byte-identical across consecutive visual
-    /// rounds until `min_trigger_screenshots` accumulate, preserving prompt KV-cache hits.
+    /// rounds until `min_trigger_screenshots` accumulate (**0 heap allocations** on no-op scan!).
     pub fn prune_older_screenshots_hysteresis(
         &mut self,
         keep_recent: usize,
         min_trigger_screenshots: usize,
     ) -> usize {
-        let mut msg_contents: Vec<String> = self.messages.iter().map(|m| m.content.clone()).collect();
-        let pruned_msgs =
-            crate::plumbing::cua_context_budget::prune_older_base64_screenshots_with_hysteresis(
-                &mut msg_contents,
-                keep_recent,
-                min_trigger_screenshots,
-            );
+        let pruned_msgs = crate::plumbing::cua_wire_fastpath::prune_older_screenshots_in_place(
+            &mut self.messages,
+            |m| m.content.as_str(),
+            |m| &mut m.content,
+            keep_recent,
+            min_trigger_screenshots,
+        );
         if pruned_msgs > 0 {
-            for (m, updated) in self.messages.iter_mut().zip(msg_contents.into_iter()) {
-                m.content = updated;
-            }
             self.rebuild_arena();
         }
         pruned_msgs
     }
 
-    /// Folds obsolete CUA DOM/AX snapshots (`interactiveElements` / `postSnapshot` / `textDigest`)
-    /// in hysteresis batches so KV-cache prefixes remain stable across consecutive rounds while
-    /// capping dead snapshot memory across long-horizon browser/desktop runs.
+    /// Folds obsolete CUA DOM/AX snapshots in hysteresis batches (**0 heap allocations** on no-op scan!).
     pub fn fold_older_cua_snapshots_hysteresis(
         &mut self,
         keep_recent: usize,
         min_trigger_snapshots: usize,
     ) -> usize {
-        let mut msg_contents: Vec<String> = self.messages.iter().map(|m| m.content.clone()).collect();
-        let folded = crate::plumbing::cua_context_budget::fold_older_cua_snapshots_with_hysteresis(
-            &mut msg_contents,
+        let folded = crate::plumbing::cua_wire_fastpath::fold_older_cua_snapshots_in_place(
+            &mut self.messages,
+            |m| m.content.as_str(),
+            |m| &mut m.content,
             keep_recent,
             min_trigger_snapshots,
         );
         if folded > 0 {
-            for (m, updated) in self.messages.iter_mut().zip(msg_contents.into_iter()) {
-                m.content = updated;
-            }
             self.rebuild_arena();
         }
         folded

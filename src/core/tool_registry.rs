@@ -95,6 +95,8 @@ pub struct ToolRegistry {
     pub cua_session_persistence: Mutex<Option<Arc<dyn ICuaSessionPersistence>>>,
     /// Shared monotonic version counter fencing concurrent JSONB bridge writes against TOCTOU overwrites.
     pub cua_persist_version: Arc<std::sync::atomic::AtomicU64>,
+    pub cua_last_persisted_fp: Arc<std::sync::atomic::AtomicU64>,
+    cached_bot_coord_schema: Mutex<Option<(String, Value)>>,
     /// Tenant isolation scope key (`direct:<id>`, `project:<id>`, or `workspace:global`).
     pub context_scope_key: Mutex<String>,
     pub pending_steering: Mutex<std::collections::VecDeque<String>>,
@@ -183,6 +185,8 @@ impl ToolRegistry {
             cua_session_bridge: Arc::new(Mutex::new(CuaSessionBridge::new())),
             cua_session_persistence: Mutex::new(None),
             cua_persist_version: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            cua_last_persisted_fp: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            cached_bot_coord_schema: Mutex::new(None),
             context_scope_key: Mutex::new("workspace:global".to_string()),
             pending_steering: Mutex::new(std::collections::VecDeque::with_capacity(16)),
             active_gui_lock_token: Mutex::new(None),
@@ -357,6 +361,8 @@ impl ToolRegistry {
             cua_session_bridge: Arc::clone(&self.cua_session_bridge),
             cua_session_persistence: Mutex::new(lock_unpoison(&self.cua_session_persistence).clone()),
             cua_persist_version: Arc::clone(&self.cua_persist_version),
+            cua_last_persisted_fp: Arc::clone(&self.cua_last_persisted_fp),
+            cached_bot_coord_schema: Mutex::new(None),
             context_scope_key: Mutex::new(format!("bot:{bot_id}")),
             pending_steering: Mutex::new(std::collections::VecDeque::with_capacity(16)),
             active_gui_lock_token: Mutex::new(None),
@@ -481,6 +487,20 @@ impl ToolRegistry {
         }
     }
 
+    fn cached_schema_for_bot(&self, spec: &ToolSpec, bot_owner: &str) -> Value {
+        if spec.name == "bot_coordinate" {
+            let mut slot = lock_unpoison(&self.cached_bot_coord_schema);
+            if let Some((ref cached_owner, ref val)) = *slot {
+                if cached_owner == bot_owner { return val.clone(); }
+            }
+            let raw = self.cached_openai_schemas.get(spec.name).cloned().unwrap_or_else(|| spec.to_openai_tool());
+            let projected = crate::plumbing::wire_projection::project_bot_coordinate_schema_for_bot(bot_owner, &raw);
+            *slot = Some((bot_owner.to_string(), projected.clone()));
+            return projected;
+        }
+        self.cached_openai_schemas.get(spec.name).cloned().unwrap_or_else(|| spec.to_openai_tool())
+    }
+
     /// Read-only view of currently active schemas (all core tools first, then unlocked deferred tools)
     /// without mutating LRU state — prevents mid-turn keyword re-unlocks from evicting `tool_search` tools.
     pub fn current_active_tool_schemas(&self, forbid_swarm: bool) -> Vec<Value> {
@@ -489,25 +509,13 @@ impl ToolRegistry {
         let mut out = Vec::new();
         for spec in self.list_specs() {
             if spec.is_core && !self.is_tool_forbidden(spec.name, forbid_swarm) {
-                out.push(
-                    self.cached_openai_schemas
-                        .get(spec.name)
-                        .cloned()
-                        .unwrap_or_else(|| spec.to_openai_tool()),
-                );
+                out.push(self.cached_openai_schemas.get(spec.name).cloned().unwrap_or_else(|| spec.to_openai_tool()));
             }
         }
+        let bot_owner = self.bot_owner_id();
         for spec in self.list_specs() {
-            if !spec.is_core
-                && (unlocked.contains(spec.name) || pinned.contains(spec.name))
-                && !self.is_tool_forbidden(spec.name, forbid_swarm)
-            {
-                out.push(
-                    self.cached_openai_schemas
-                        .get(spec.name)
-                        .cloned()
-                        .unwrap_or_else(|| spec.to_openai_tool()),
-                );
+            if !spec.is_core && (unlocked.contains(spec.name) || pinned.contains(spec.name)) && !self.is_tool_forbidden(spec.name, forbid_swarm) {
+                out.push(self.cached_schema_for_bot(spec, &bot_owner));
             }
         }
         out
@@ -567,29 +575,29 @@ impl ToolRegistry {
                         || has_word("skill_forge")))
                 || (spec.name == "computer_use"
                     && (lower.contains("computer_use")
-                        || has_word("click")
                         || has_word("gui")
                         || has_word("screenshot")
                         || has_word("clipboard")
-                        || lower.contains("desktop window")))
+                        || lower.contains("desktop window")
+                        || lower.contains("on screen")
+                        || lower.contains("click the button")
+                        || lower.contains("click button")))
                 || (spec.name == "browser_use"
                     && (has_word("browser")
-                        || has_word("dom")
                         || has_word("webpage")
                         || lower.contains("navigate to")
-                        || lower.contains(".html")
+                        || lower.contains("chrome tab")
+                        || lower.contains("open tab")
                         || lower.contains("next tab")
                         || lower.contains("previous tab")
                         || (lower.contains("switch to ") && has_word("tab"))))
                 || (spec.name == "vision_inspect"
                     && (has_word("vision")
-                        || has_word("image")
-                        || has_word("png")
-                        || has_word("svg")
-                        || has_word("jpeg")
-                        || has_word("jpg")
-                        || has_word("webp")
-                        || has_word("bmp")))
+                        || lower.contains("inspect image")
+                        || lower.contains("analyze image")
+                        || lower.contains("image dimensions")
+                        || lower.contains("generate_svg")
+                        || lower.contains("generate_bmp")))
                 || (spec.name == "engage_swarm"
                     && (has_word("swarm")
                         || has_word("legion")
@@ -599,20 +607,19 @@ impl ToolRegistry {
                     && (has_word("spatial")
                         || has_word("bounding")
                         || lower.contains("occlu")
-                        || has_word("geometry")
                         || lower.contains("spatial_interact")))
                 || (spec.name == "get_workspace_diff"
-                    && (has_word("diff") || has_word("patch") || has_word("git")))
+                    && (lower.contains("workspace diff") || lower.contains("get_workspace_diff")))
                 || (spec.name == "batch_replace_regex"
-                    && (has_word("symbol")
-                        || has_word("rename")
-                        || has_word("refactor")
-                        || has_word("regex")))
-                || (spec.name == "move_file" && (has_word("move_file") || has_word("rename")))
+                    && (lower.contains("batch replace")
+                        || lower.contains("replace across")
+                        || lower.contains("batch_replace_regex")))
+                || (spec.name == "move_file"
+                    && (has_word("move_file") || lower.contains("rename file") || lower.contains("move file")))
                 || (spec.name == "directory_tree" && lower.contains("directory tree"))
                 || (spec.name == "file_info" && (has_word("sha256") || has_word("file_info")))
                 || (spec.name == "edit_file_anchored"
-                    && (has_word("anchor") || has_word("fnv")))
+                    && (lower.contains("anchored edit") || lower.contains("expectedanchor") || has_word("fnv")))
                 || (spec.name == "workspace_hygiene"
                     && (has_word("hygiene")
                         || lower.contains("build cache")
@@ -675,6 +682,7 @@ impl ToolRegistry {
                 );
             }
         }
+        let bot_owner = self.bot_owner_id();
         for spec in self.list_specs() {
             if !spec.is_core
                 && !self.is_tool_forbidden(spec.name, forbid_swarm)
@@ -682,12 +690,7 @@ impl ToolRegistry {
                     || pinned.contains(spec.name)
                     || (!mutate_lru && to_unlock.contains(&spec.name)))
             {
-                out.push(
-                    self.cached_openai_schemas
-                        .get(spec.name)
-                        .cloned()
-                        .unwrap_or_else(|| spec.to_openai_tool()),
-                );
+                out.push(self.cached_schema_for_bot(spec, &bot_owner));
             }
         }
         out

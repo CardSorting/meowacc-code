@@ -1,6 +1,6 @@
 [package]
 name = "heav3ns-micro"
-version = "1.1.53"
+version = "1.1.54"
 edition = "2021"
 description = "Hyper-efficient, zero-bloat micro agent runtime distilled from LUMI/HEAV3NS"
 license = "Apache-2.0"
@@ -49,7 +49,7 @@ debug = "line-tables-only"
 [profile.release]
 opt-level = 3
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 strip = true
 
 [profile.release-edge]

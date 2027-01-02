@@ -525,12 +525,15 @@ impl IProjectContextBridge for FileProjectContextBridge {
     }
 
     fn verify_settlement_chain(&self, project_id: &str) -> bool {
-        let snap = self.snapshot_for_project(project_id);
-        verify_settlement_chain_strict(
-            &snap.settlement_receipts,
-            &snap.settlement_chain_head,
-            snap.next_receipt_seq,
-        )
+        let slug = sanitize_project_slug(project_id);
+        {
+            let cache = lock_unpoison(&self.cache);
+            if let Some(snap) = cache.get(&slug) {
+                return verify_settlement_chain_strict(&snap.settlement_receipts, &snap.settlement_chain_head, snap.next_receipt_seq);
+            }
+        }
+        let snap = self.snapshot_for_project(&slug);
+        verify_settlement_chain_strict(&snap.settlement_receipts, &snap.settlement_chain_head, snap.next_receipt_seq)
     }
 
     fn peek_or_record_handoff_dedup(
@@ -631,108 +634,17 @@ impl IProjectContextBridge for FileProjectContextBridge {
         since_epoch: u64,
         max_chars: usize,
     ) -> Option<(u64, String)> {
-        let snap = self.snapshot_for_project(project_id);
-        if snap.epoch <= since_epoch {
-            return None;
-        }
-        let mut lines = vec![format!(
-            "[PROJECT CONTEXT BRIDGE: project=\"{}\" epoch={}]",
-            snap.project_id, snap.epoch
-        )];
-        if since_epoch == 0 && !snap.brief.trim().is_empty() {
-            lines.push(format!("Brief: {}", clip(&snap.brief, 280)));
-        }
-        if since_epoch == 0 && !snap.deliberation_decisions.is_empty() {
-            let decs: Vec<String> = snap.deliberation_decisions.iter().rev().take(6).cloned().collect();
-            lines.push(format!("Agreed Decisions: {}", decs.join(" | ")));
-        }
-        let active_facts: Vec<String> = snap
-            .knowledge_entries
-            .iter()
-            .rev()
-            .filter(|e| {
-                e.status == KnowledgeStatus::Active
-                    && !e.fact_key.starts_with("artifact:")
-                    && e.fact_key != "scope:brief"
-                    && (since_epoch == 0 || e.epoch > since_epoch)
-            })
-            .take(6)
-            .map(|e| format!("{}={} (r{})", e.fact_key, clip(&e.value, 96), e.revision))
-            .collect();
-        if !active_facts.is_empty() {
-            lines.push(format!("Canonical Knowledge (Active Only): {}", active_facts.join(" | ")));
-        }
-        let user_overrides: Vec<String> = snap
-            .knowledge_entries
-            .iter()
-            .rev()
-            .filter(|e| e.status == KnowledgeStatus::UserOverridden && (since_epoch == 0 || e.epoch > since_epoch))
-            .take(6)
-            .map(|e| format!("{} ({})", e.fact_key, clip(&e.value, 96)))
-            .collect();
-        if !user_overrides.is_empty() {
-            lines.push(format!("USER MODIFIED DELIVERABLES (RESPECT/DO NOT OVERWRITE): {}", user_overrides.join("; ")));
-        }
-        if let Some(ref seal) = snap.finality_seal_hash {
-            let seal_is_new = snap.knowledge_entries.iter().rev().any(|e| {
-                e.fact_key == "sprint:latest" && e.status == KnowledgeStatus::Active && e.epoch > since_epoch
-            });
-            if since_epoch == 0 || seal_is_new {
-                lines.push(format!("Prior Sprint Finality Seal: {}", &seal[..seal.len().min(16)]));
+        let slug = sanitize_project_slug(project_id);
+        // Zero-clone cache fast path: format directly from `&ProjectContextBridgeSnapshot`
+        // (and return `None` in 0 heap allocations when `epoch <= since_epoch`).
+        {
+            let cache = lock_unpoison(&self.cache);
+            if let Some(snap) = cache.get(&slug) {
+                return format_bridge_delta_from_ref(snap, consumer_bot_id, since_epoch, max_chars);
             }
         }
-        let completed: Vec<String> = snap
-            .work_records
-            .iter()
-            .rev()
-            .filter(|r| r.status == BridgeWorkStatus::Completed && r.finality.blocks_duplicate_work() && r.epoch > since_epoch)
-            .take(8)
-            .map(|r| {
-                let files = if r.artifacts.is_empty() {
-                    String::new()
-                } else {
-                    format!(" [files: {}]", r.artifacts.join(", "))
-                };
-                format!("DONE({}) '{}' by {}{}", r.finality.as_str(), r.title, r.owner_bot_id, files)
-            })
-            .collect();
-        if !completed.is_empty() {
-            lines.push(format!(
-                "Already Completed (DO NOT REDO): {}",
-                completed.join("; ")
-            ));
-        }
-        let now = now_ms();
-        let active: Vec<String> = snap
-            .work_records
-            .iter()
-            .rev()
-            .filter(|r| {
-                r.status == BridgeWorkStatus::InProgress
-                    && r.owner_bot_id != consumer_bot_id
-                    && now.saturating_sub(r.updated_at_ms) < STALE_IN_PROGRESS_CLAIM_MS
-            })
-            .take(6)
-            .map(|r| {
-                let files = if r.artifacts.is_empty() {
-                    String::new()
-                } else {
-                    format!(" [{}]", r.artifacts.join(", "))
-                };
-                format!("IN_PROGRESS '{}' owned by {}{}", r.title, r.owner_bot_id, files)
-            })
-            .collect();
-        if !active.is_empty() {
-            lines.push(format!(
-                "Active Sibling Claims (DO NOT DUPLICATE): {}",
-                active.join("; ")
-            ));
-        }
-        if lines.len() <= 1 {
-            return None;
-        }
-        let body: String = lines.join("\n").chars().take(max_chars.max(256)).collect();
-        Some((snap.epoch, body))
+        let snap = self.snapshot_for_project(&slug);
+        format_bridge_delta_from_ref(&snap, consumer_bot_id, since_epoch, max_chars)
     }
 
     fn format_compaction_anchor(&self, project_id: &str, max_chars: usize) -> Option<String> {
@@ -772,3 +684,50 @@ impl IProjectContextBridge for FileProjectContextBridge {
 }
 
 impl IProjectContextBridgeAdapter for FileProjectContextBridge {}
+
+fn format_bridge_delta_from_ref(
+    snap: &ProjectContextBridgeSnapshot,
+    consumer_bot_id: &str,
+    since_epoch: u64,
+    max_chars: usize,
+) -> Option<(u64, String)> {
+    if snap.epoch <= since_epoch { return None; }
+    let mut lines = vec![format!("[PROJECT CONTEXT BRIDGE: project=\"{}\" epoch={}]", snap.project_id, snap.epoch)];
+    if since_epoch == 0 && !snap.brief.trim().is_empty() {
+        lines.push(format!("Brief: {}", clip(&snap.brief, 240)));
+    }
+    if since_epoch == 0 && !snap.deliberation_decisions.is_empty() {
+        let decs: Vec<&str> = snap.deliberation_decisions.iter().rev().take(6).map(String::as_str).collect();
+        lines.push(format!("Agreed Decisions: {}", decs.join(" | ")));
+    }
+    let active_facts: Vec<String> = snap.knowledge_entries.iter().rev()
+        .filter(|e| e.status == KnowledgeStatus::Active && !e.fact_key.starts_with("artifact:") && e.fact_key != "scope:brief" && (since_epoch == 0 || e.epoch > since_epoch))
+        .take(6).map(|e| format!("{}={} (r{})", e.fact_key, clip(&e.value, 96), e.revision)).collect();
+    if !active_facts.is_empty() { lines.push(format!("Canonical Knowledge (Active Only): {}", active_facts.join(" | "))); }
+    let user_overrides: Vec<String> = snap.knowledge_entries.iter().rev()
+        .filter(|e| e.status == KnowledgeStatus::UserOverridden && (since_epoch == 0 || e.epoch > since_epoch))
+        .take(6).map(|e| format!("{} ({})", e.fact_key, clip(&e.value, 96))).collect();
+    if !user_overrides.is_empty() { lines.push(format!("USER MODIFIED DELIVERABLES (RESPECT/DO NOT OVERWRITE): {}", user_overrides.join("; "))); }
+    if let Some(ref seal) = snap.finality_seal_hash {
+        let seal_is_new = snap.knowledge_entries.iter().rev().any(|e| e.fact_key == "sprint:latest" && e.status == KnowledgeStatus::Active && e.epoch > since_epoch);
+        if since_epoch == 0 || seal_is_new { lines.push(format!("Prior Sprint Finality Seal: {}", &seal[..seal.len().min(16)])); }
+    }
+    let completed: Vec<String> = snap.work_records.iter().rev()
+        .filter(|r| r.status == BridgeWorkStatus::Completed && r.finality.blocks_duplicate_work() && r.epoch > since_epoch)
+        .take(8).map(|r| {
+            let files = if r.artifacts.is_empty() { String::new() } else { format!(" [files: {}]", r.artifacts.join(", ")) };
+            format!("DONE({}) '{}' by {}{}", r.finality.as_str(), r.title, r.owner_bot_id, files)
+        }).collect();
+    if !completed.is_empty() { lines.push(format!("Already Completed (DO NOT REDO): {}", completed.join("; "))); }
+    let now = now_ms();
+    let active: Vec<String> = snap.work_records.iter().rev()
+        .filter(|r| r.status == BridgeWorkStatus::InProgress && r.owner_bot_id != consumer_bot_id && now.saturating_sub(r.updated_at_ms) < STALE_IN_PROGRESS_CLAIM_MS)
+        .take(6).map(|r| {
+            let files = if r.artifacts.is_empty() { String::new() } else { format!(" [{}]", r.artifacts.join(", ")) };
+            format!("IN_PROGRESS '{}' owned by {}{}", r.title, r.owner_bot_id, files)
+        }).collect();
+    if !active.is_empty() { lines.push(format!("Active Sibling Claims (DO NOT DUPLICATE): {}", active.join("; "))); }
+    if lines.len() <= 1 { return None; }
+    let body: String = lines.join("\n").chars().take(max_chars.max(256)).collect();
+    Some((snap.epoch, body))
+}

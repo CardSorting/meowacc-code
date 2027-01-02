@@ -119,6 +119,22 @@ impl ICuaSessionPersistence for FileCuaSessionPersistence {
         version: u64,
         scopes: &BTreeMap<String, CuaScopeLedger>,
     ) -> Result<bool, String> {
+        let encoded = self.encode(scopes)?;
+        self.save_encoded_scopes_versioned(version, &encoded)
+    }
+
+    fn encode_scopes_borrowed(
+        &self,
+        scopes: &BTreeMap<String, CuaScopeLedger>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        self.encode(scopes).map(Some)
+    }
+
+    fn save_encoded_scopes_versioned(
+        &self,
+        version: u64,
+        encoded: &[u8],
+    ) -> Result<bool, String> {
         let _guard = lock_unpoison(&self.io_lock);
         let prev = self.last_persisted_version.load(Ordering::Acquire);
         if version > 0 && version < prev {
@@ -127,8 +143,7 @@ impl ICuaSessionPersistence for FileCuaSessionPersistence {
         }
         fs::create_dir_all(&self.root)
             .map_err(|e| format!("Failed creating CUA session bridge dir: {e}"))?;
-        let encoded = self.encode(scopes)?;
-        write_atomic_private(&self.file_path, &encoded)?;
+        write_atomic_private(&self.file_path, encoded)?;
         if version > prev {
             self.last_persisted_version.store(version, Ordering::Release);
         }

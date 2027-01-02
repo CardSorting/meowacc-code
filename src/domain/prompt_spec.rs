@@ -438,13 +438,16 @@ impl SystemPromptSpec {
 
         if self.profile != PromptProfile::SideQuestion {
             let compact_jz = self.profile != PromptProfile::Standard;
+            let mut emitted_joy_zones = false;
             if let Some(prof_block) = self.render_profile_methodology_block(facts, compact_jz) {
+                emitted_joy_zones = prof_block.contains("Zones:");
                 ws_parts.push(prof_block);
             } else if let Some(jz) = Self::render_joyzoning_block(facts, compact_jz) {
+                emitted_joy_zones = true;
                 ws_parts.push(jz);
             }
             if self.profile == PromptProfile::Standard {
-                if facts.joyzoning_detected {
+                if facts.joyzoning_detected && !emitted_joy_zones {
                     if let Some(dir) = self
                         .active_soul
                         .as_ref()
@@ -652,28 +655,29 @@ impl SystemPromptSpec {
         if skills.is_empty() {
             return None;
         }
-        let mut lines = Vec::with_capacity(skills.len().min(max_items) + 3);
-        lines.push("<available_skills trust=\"untrusted-catalog\">".to_string());
-        for s in skills.iter().take(max_items) {
-            let desc = truncate_text_to_token_budget(s.description.trim(), 20);
-            let clean_name = escape_angle_brackets(&s.name)
-                .replace('"', "\\\"")
-                .replace(['\n', '\r'], " ");
-            let clean_desc = escape_angle_brackets(&desc)
-                .replace('"', "\\\"")
-                .replace(['\n', '\r'], " ");
-            lines.push(format!("  - \"{clean_name}\": \"{clean_desc}\""));
+        let mut seen = std::collections::BTreeSet::new();
+        let mut unique: Vec<&SkillManifest> = Vec::with_capacity(skills.len());
+        for s in skills {
+            if seen.insert(s.name.to_ascii_lowercase()) {
+                unique.push(s);
+            }
         }
-        if skills.len() > max_items {
+        let mut lines = Vec::with_capacity(unique.len().min(max_items) + 3);
+        lines.push("<available_skills trust=\"untrusted-catalog\">".to_string());
+        for s in unique.iter().take(max_items) {
+            let desc = truncate_text_to_token_budget(s.description.trim(), 12);
+            let clean_name = escape_angle_brackets(&s.name).replace(['\n', '\r'], " ");
+            let clean_desc = escape_angle_brackets(&desc).replace(['\n', '\r'], " ");
+            lines.push(format!("- {clean_name}: {clean_desc}"));
+        }
+        if unique.len() > max_items {
             lines.push(format!(
-                "  [{} additional skills omitted]",
-                skills.len() - max_items
+                "[+{} more skills; call list_skills]",
+                unique.len() - max_items
             ));
         }
         lines.push("</available_skills>".to_string());
-        lines.push(
-            "Call `use_skill(name=\"<exact_name>\")` when a task matches a skill.".to_string(),
-        );
+        lines.push("Use `use_skill(name=\"<name>\")` when a task matches.".to_string());
         Some(lines.join("\n"))
     }
 

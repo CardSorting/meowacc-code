@@ -660,23 +660,31 @@ impl AgentEngine {
             let current_session_tokens = self.failover_state.calibrate_tokens(
                 crate::domain::types::messages::estimate_messages_tokens(sess.messages()),
             );
-            if sess.messages().len() > cfg.max_turns
-                || current_session_tokens > budget.compaction_trigger_tokens
-            {
+            let max_msg_cap = cfg.max_turns.saturating_mul(6).max(160);
+            let logical_turn_over = sess.logical_turn_count() > cfg.max_turns;
+            let turn_limit_hit = logical_turn_over || sess.messages().len() > max_msg_cap;
+            let coding_soft_trigger = budget.compaction_trigger_tokens.min(128_000);
+            if turn_limit_hit || current_session_tokens > coding_soft_trigger {
                 let _ = sess.micro_compact_historical_tools(2, 0);
-                let report = sess.compact_session(
-                    &self.compactor,
-                    &CompactionPolicy {
-                        max_messages: Some(cfg.max_turns),
-                        max_input_tokens: Some(budget.available_input_tokens),
-                        trigger_input_tokens: Some(budget.compaction_trigger_tokens),
-                        target_input_tokens: Some(budget.target_input_tokens),
-                        preserve_recent_turns: 4,
-                        ..Default::default()
-                    },
+                let after_micro = self.failover_state.calibrate_tokens(
+                    crate::domain::types::messages::estimate_messages_tokens(sess.messages()),
                 );
-                if report.compacted {
-                    let _ = self.reinject_scope_compaction_anchors(&mut sess, turn);
+                if turn_limit_hit || after_micro > coding_soft_trigger {
+                    let report = sess.compact_session(
+                        &self.compactor,
+                        &CompactionPolicy {
+                            max_messages: Some(max_msg_cap),
+                            max_input_tokens: Some(budget.available_input_tokens),
+                            trigger_input_tokens: Some(coding_soft_trigger),
+                            target_input_tokens: Some(budget.target_input_tokens.min(64_000)),
+                            preserve_recent_turns: 4,
+                            force: logical_turn_over,
+                            ..Default::default()
+                        },
+                    );
+                    if report.compacted {
+                        let _ = self.reinject_scope_compaction_anchors(&mut sess, turn);
+                    }
                 }
             }
             turn

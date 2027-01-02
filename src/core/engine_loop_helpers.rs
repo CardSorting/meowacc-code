@@ -18,10 +18,11 @@ use crate::domain::types::runtime::{
 };
 use crate::domain::types::tick_result::EngineTickResult;
 use crate::domain::types::tool_schedule::ScheduledToolCall;
-use crate::plumbing::hash_and_math::now_ms;
+use crate::plumbing::hash_and_math::{estimate_json_slice_tokens, now_ms};
 use crate::plumbing::seatbelt_profile::{inspect_command_security, CommandSecurityVerdict};
 use crate::plumbing::secret_redactor::DeterministicSecretRedactor;
-use crate::plumbing::text_tokens::{canonical_tool_name, estimate_text_tokens};
+use crate::plumbing::text_tokens::canonical_tool_name;
+use crate::plumbing::wire_projection::project_coding_tool_output_for_wire;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -29,63 +30,6 @@ pub(crate) enum CiGateRoundAction {
     Proceed,
     ContinueLoop,
     FailClosed(String),
-}
-
-/// Projects tool execution output into a lean, zero-loss LLM wire payload without modifying
-/// `ToolExecutionRecord.output` (preserving full telemetry for UI streaming, receipts, and tests).
-fn project_coding_tool_output_for_wire(tool_name: &str, raw: &Value) -> Value {
-    if crate::plumbing::cua_context_budget::is_cua_wire_tool(tool_name) {
-        return crate::plumbing::cua_context_budget::project_cua_tool_output_for_wire(
-            tool_name, raw,
-        );
-    }
-    let Some(obj) = raw.as_object() else {
-        return raw.clone();
-    };
-    let mut t = obj.clone();
-    if t.contains_key("relativePath") {
-        t.remove("diff");
-    }
-    if t.get("diffTruncated") == Some(&Value::Bool(false)) {
-        t.remove("diffTruncated");
-    }
-    if t.get("autoHealed") == Some(&Value::Bool(false)) {
-        t.remove("autoHealed");
-    }
-    if t.get("escapeDriftCorrected") == Some(&Value::Null) {
-        t.remove("escapeDriftCorrected");
-    }
-    if t.get("confidence").and_then(Value::as_f64) == Some(1.0) {
-        t.remove("confidence");
-    }
-    if t.get("servedFromMemory") == Some(&Value::Bool(false)) {
-        t.remove("servedFromMemory");
-    }
-    if t.get("success") == Some(&Value::Bool(true)) && t.len() > 1 {
-        t.remove("success");
-    }
-    let canon = canonical_tool_name(tool_name);
-    if canon == "run_command" {
-        for key in [
-            "paddedRoom",
-            "sandboxBackend",
-            "containerId",
-            "isolationTier",
-            "mountMode",
-            "egressPolicy",
-        ] {
-            t.remove(key);
-        }
-        if t.get("stderr").and_then(Value::as_str).is_some_and(str::is_empty) {
-            t.remove("stderr");
-        }
-        if t.get("stdout").and_then(Value::as_str).is_some_and(str::is_empty)
-            && t.contains_key("stderr")
-        {
-            t.remove("stdout");
-        }
-    }
-    Value::Object(t)
 }
 
 impl AgentEngine {
@@ -151,10 +95,13 @@ impl AgentEngine {
             orch,
             last_compaction,
         );
-        // Toss remaining raw ephemeral traces at turn boundary while keeping compact fast-digests
-        // so subsequent turns start light without clogging RAM or triggering rapid recalls.
+        // KV-cache-safe turn-boundary drain: reclaims CUA sensory traces and oversized (>=12 KiB)
+        // probes while keeping compact coding probes byte-immutable across turns so Turn 2+ achieves
+        // ~100% provider KV-cache reuse of Turn 1!
         if let Ok(mut sess) = self.session.lock() {
-            let drain = sess.ephemeral_nursery_mut().drain_all_raw();
+            let drain = sess
+                .ephemeral_nursery_mut()
+                .drain_kv_safe_turn_exit(12_288, 64 * 1024);
             let _ = sess.toss_ephemeral_tool_results(&drain);
         }
         EngineTickResult {
@@ -181,8 +128,7 @@ impl AgentEngine {
         let openai_tools = self
             .tools
             .current_active_tool_schemas(self.forbid_swarm_delegation);
-        let tool_defs_tokens =
-            estimate_text_tokens(&Value::Array(openai_tools.clone()).to_string());
+        let tool_defs_tokens = estimate_json_slice_tokens(&openai_tools);
         let soul = Some(
             self.tools
                 .skill_catalog
@@ -221,24 +167,15 @@ impl AgentEngine {
                 pinned_sys.as_deref(),
             )
         };
-        // Hysteresis-gated base64 screenshot pruning (keep 2 once >=5 accumulate) preserves
-        // KV-cache prefixes across consecutive visual rounds instead of mutating every round.
-        {
-            let mut contents: Vec<String> = messages_for_provider
-                .iter()
-                .map(|m| m.content.clone())
-                .collect();
-            if crate::plumbing::cua_context_budget::prune_older_base64_screenshots_with_hysteresis(
-                &mut contents,
-                1,
-                3,
-            ) > 0
-            {
-                for (msg, updated) in messages_for_provider.iter_mut().zip(contents.into_iter()) {
-                    msg.content = updated;
-                }
-            }
-        }
+        // Zero-allocation in-place hysteresis screenshot pruning (keep 2 once >=5 accumulate)
+        // preserves KV-cache prefixes across visual rounds with 0 clones on non-visual turns.
+        let _ = crate::plumbing::cua_wire_fastpath::prune_older_screenshots_in_place(
+            &mut messages_for_provider,
+            |m| m.content.as_str(),
+            |m| &mut m.content,
+            2,
+            5,
+        );
         // Drain any live mid-run user steering overrides onto the tail of the session & provider prompt
         let steered = self.drain_live_steering();
         if !steered.is_empty() {
@@ -249,7 +186,8 @@ impl AgentEngine {
             }
             messages_for_provider.push(SessionMessage::new(Role::User, formatted));
         }
-        // Append active Auto-Roll Phase anchor at the tail (never mutates pinned system prompt!)
+        // Append active Auto-Roll Phase anchor append-only (persisted once per change so it never
+        // shifts message indices and busts provider KV caches on every subsequent round!).
         if let Some(anchor) = self
             .tools
             .auto_roll_plan
@@ -258,7 +196,35 @@ impl AgentEngine {
             .as_ref()
             .and_then(|p| p.prompt_anchor_summary())
         {
-            messages_for_provider.push(SessionMessage::new(Role::User, anchor));
+            let mut sess = self.session.lock().unwrap_or_else(|e| e.into_inner());
+            let already_present = sess
+                .messages()
+                .iter()
+                .rev()
+                .any(|m| m.role == Role::User && m.content == anchor);
+            if !already_present {
+                sess.add_message(SessionMessage::new(Role::User, anchor.clone()));
+                messages_for_provider.push(SessionMessage::new(Role::User, anchor));
+            }
+        }
+        // Mid-turn incremental Project Context Bridge delta (zero-clone when unchanged):
+        // propagates live sibling bot settlements & canonical facts into multi-round Project turns!
+        if let crate::domain::types::context_bridge_types::ContextScope::ProjectScoped {
+            ref project_id,
+            ..
+        } = self.context_scope
+        {
+            let last_br_ep = self.last_bridge_epoch.load(std::sync::atomic::Ordering::Relaxed);
+            if let Some((new_ep, bridge_delta)) = self.project_bridge.format_bridge_delta(
+                project_id,
+                &self.bot_id,
+                last_br_ep,
+                1_200,
+            ) {
+                self.last_bridge_epoch
+                    .store(new_ep, std::sync::atomic::Ordering::Relaxed);
+                messages_for_provider.push(SessionMessage::new(Role::User, bridge_delta));
+            }
         }
         // Mid-turn incremental CUA Session Bridge delta: propagates sibling CUA settlements &
         // verified facts across rounds without ever re-emitting already-seen epochs.
@@ -508,32 +474,27 @@ impl AgentEngine {
         for (tc, mut rec) in tool_calls.iter().zip(records.into_iter()) {
             let is_skill_call =
                 rec.name == "use_skill" || canonical_tool_name(&rec.name) == "use_skill";
-            let (out_text, spill_id) = if is_skill_call {
+            let (output_json, spill_id) = if is_skill_call {
                 let raw = match &rec.output {
                     Value::String(s) => s.clone(),
                     other => serde_json::to_string_pretty(other)
                         .unwrap_or_else(|_| other.to_string()),
                 };
-                (DeterministicSecretRedactor::redact(&raw), None)
+                (Value::String(DeterministicSecretRedactor::redact(&raw)), None)
             } else {
-                // Project tool outputs into compact zero-loss LLM wire form (strip UI-only `diff`
-                // and nominal padded-room / default-false telemetry fields while keeping full
-                // `rec.output` untouched for UI streaming, receipts, and tests).
-                let wire_val = project_coding_tool_output_for_wire(&rec.name, &rec.output);
-                let governed = gov.govern(&wire_val);
+                // Project tool outputs into compact zero-loss LLM wire form (strip UI-only `diff`,
+                // ANSI escape codes, absolute workspace prefixes, and nominal telemetry) while
+                // keeping full `rec.output` untouched for UI streaming, receipts, and tests.
+                let wire_val = project_coding_tool_output_for_wire(
+                    &rec.name,
+                    &rec.output,
+                    Some(&self.workspace_root),
+                );
+                let governed = gov.govern_structured(&wire_val);
                 if governed.was_truncated {
                     rec.output_limited = Some(true);
                 }
-                (governed.output_text, governed.spill_id)
-            };
-
-            // Avoid double-JSON-escaping structured non-truncated tool outputs on the wire.
-            let output_json = if spill_id.is_none()
-                && (out_text.starts_with('{') || out_text.starts_with('['))
-            {
-                serde_json::from_str::<Value>(&out_text).unwrap_or(Value::String(out_text))
-            } else {
-                Value::String(out_text)
+                (governed.output_value, governed.spill_id)
             };
             let mut wire_payload = if rec.success {
                 json!({ "success": true, "output": output_json })
@@ -666,8 +627,8 @@ impl AgentEngine {
         );
         // Hysteresis-gated screenshot & CUA snapshot folding preserves KV-cache prefixes across
         // consecutive rounds while eliminating O(N^2) dead-media and dead-DOM accumulation.
-        let _ = sess.prune_older_screenshots_hysteresis(1, 3);
-        let _ = sess.fold_older_cua_snapshots_hysteresis(1, 3);
+        let _ = sess.prune_older_screenshots_hysteresis(2, 5);
+        let _ = sess.fold_older_cua_snapshots_hysteresis(2, 4);
     }
 
     /// Emergency mid-turn context recovery when a provider returns `ErrorCategory::ContextOverflow`:

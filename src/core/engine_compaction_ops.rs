@@ -184,33 +184,73 @@ impl AgentEngine {
             .calibrate_tokens(estimate_messages_tokens(sess.messages()));
         let is_cua_operator = self.active_profile().id == "computer-use-operator";
         // For CUA-heavy sessions, proactively run zero-loss Stage 1 DOM/tool folding at 24K tokens
-        // (and Stage 2 rolling compaction at 48K tokens for dedicated CUA operators) so 200K–1M
-        // models don't accumulate 60K–150K tokens of stale DOM trees that tank TTFT and cause timeouts.
+        // (and Stage 2 rolling compaction at 48K tokens for dedicated CUA operators).
+        // For coding sessions on giant 200K–1M windows, keep turns 100% append-only (preserving
+        // >=95% provider KV-cache hits) until 64K tokens (Stage 1 micro-compaction, gated on
+        // meaningful >=12KB reclaimable tool bloat) and cap Stage 2 rolling compaction at 128K -> 64K.
         const CUA_STAGE1_SOFT_TRIGGER_TOKENS: usize = 24_000;
         const CUA_OPERATOR_STAGE2_TRIGGER_TOKENS: usize = 48_000;
         const CUA_OPERATOR_STAGE2_TARGET_TOKENS: usize = 26_000;
+        const CODING_STAGE1_SOFT_TRIGGER_TOKENS: usize = 64_000;
+        const CODING_STAGE2_SOFT_TRIGGER_TOKENS: usize = 128_000;
+        const CODING_STAGE2_SOFT_TARGET_TOKENS: usize = 64_000;
+        const MIN_CODING_RECLAIMABLE_TOOL_BYTES: usize = 12_000;
         let stage1_trigger = if has_cua {
             budget.compaction_trigger_tokens.min(CUA_STAGE1_SOFT_TRIGGER_TOKENS)
         } else {
-            budget.compaction_trigger_tokens
+            budget.compaction_trigger_tokens.min(CODING_STAGE1_SOFT_TRIGGER_TOKENS)
         };
         let stage2_trigger = if has_cua && is_cua_operator {
             budget.compaction_trigger_tokens.min(CUA_OPERATOR_STAGE2_TRIGGER_TOKENS)
+        } else if !has_cua {
+            budget.compaction_trigger_tokens.min(CODING_STAGE2_SOFT_TRIGGER_TOKENS)
         } else {
             budget.compaction_trigger_tokens
         };
         let stage2_target = if has_cua && is_cua_operator {
             budget.target_input_tokens.min(CUA_OPERATOR_STAGE2_TARGET_TOKENS)
+        } else if !has_cua {
+            budget.target_input_tokens.min(CODING_STAGE2_SOFT_TARGET_TOKENS)
         } else {
             budget.target_input_tokens
         };
         if cur_tokens <= stage1_trigger {
             return None;
         }
+        // KV-cache hysteresis gate for coding Stage 1: only rewrite old tool outputs if there is
+        // >= 12 KiB of reclaimable bloat outside the newest 4 tool rounds (or we exceeded Stage 2).
+        if !has_cua && cur_tokens <= stage2_trigger {
+            let keep_recent = 4usize;
+            let mut round_bytes: Vec<usize> = Vec::new();
+            let mut in_run = false;
+            for m in sess.messages() {
+                if m.role == Role::Tool {
+                    if !in_run {
+                        round_bytes.push(0);
+                        in_run = true;
+                    }
+                    if let Some(last) = round_bytes.last_mut() {
+                        *last = last.saturating_add(
+                            m.content.len().saturating_sub(DEFAULT_MICRO_COMPACT_MAX_TOOL_CHARS),
+                        );
+                    }
+                } else {
+                    in_run = false;
+                }
+            }
+            let reclaimable: usize = round_bytes
+                .iter()
+                .take(round_bytes.len().saturating_sub(keep_recent))
+                .sum();
+            if reclaimable < MIN_CODING_RECLAIMABLE_TOOL_BYTES {
+                return None;
+            }
+        }
         // Stage 1: zero-loss CUA snapshot folding + historical tool-output micro-compaction.
         let folded_snaps = sess.fold_older_cua_snapshots_hysteresis(1, 0);
         let stage1_char_cap = if has_cua { 1_800 } else { DEFAULT_MICRO_COMPACT_MAX_TOOL_CHARS };
-        let pruned_tools = sess.micro_compact_historical_tools(2, stage1_char_cap);
+        let keep_recent_tools = if has_cua { 2 } else { 4 };
+        let pruned_tools = sess.micro_compact_historical_tools(keep_recent_tools, stage1_char_cap);
         let after_stage1 = self
             .failover_state
             .calibrate_tokens(estimate_messages_tokens(sess.messages()));
@@ -233,10 +273,11 @@ impl AgentEngine {
             return None;
         }
         // Stage 2: structured rolling checkpoint compaction using real model-resolved budgets.
+        let max_msg_cap = cfg.max_turns.saturating_mul(6).max(160);
         let mut report = sess.compact_session(
             &self.compactor,
             &CompactionPolicy {
-                max_messages: Some(cfg.max_turns.max(24)),
+                max_messages: Some(max_msg_cap),
                 max_input_tokens: Some(budget.available_input_tokens),
                 trigger_input_tokens: Some(stage2_trigger),
                 target_input_tokens: Some(stage2_target),
@@ -253,22 +294,56 @@ impl AgentEngine {
         None
     }
 
-    /// Checks whether a swarm specialist assignment duplicates another assignment across the
-    /// entire formation (by canonical work signature OR overlapping normalized `assigned_files`)
-    /// OR duplicates an already-settled/in-progress `IProjectContextBridge` deliverable,
-    /// returning `Some(SwarmItemReport)` to short-circuit duplicate/triple work cleanly.
-    pub(crate) fn check_swarm_assignment_dedup(
+    /// Turn-exit compaction gated strictly on logical user turn count (`cfg.max_turns`) or an
+    /// extreme hard message ceiling (`max_turns * 6`), so a 15-round Turn 1 never falsely
+    /// triggers compaction and busts 100% of Turn 2's KV prefix.
+    pub(crate) fn maybe_compact_turn_exit(
+        &self,
+        cfg: &AgentConfig,
+        turn_num: u64,
+    ) -> Option<CompactionReport> {
+        let mut sess = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        let max_msg_cap = cfg.max_turns.saturating_mul(6).max(160);
+        let logical_turns = sess.logical_turn_count();
+        if logical_turns <= cfg.max_turns && sess.messages().len() <= max_msg_cap {
+            return None;
+        }
+        let mut report = sess.compact_session(
+            &self.compactor,
+            &CompactionPolicy {
+                max_messages: Some(max_msg_cap),
+                preserve_recent_turns: 4,
+                force: logical_turns > cfg.max_turns,
+                ..Default::default()
+            },
+        );
+        if report.compacted {
+            report.anchors_reinjected = self.reinject_scope_compaction_anchors(&mut sess, turn_num);
+            return Some(report);
+        }
+        None
+    }
+
+    /// Atomically deduplicates AND claims a swarm specialist assignment BEFORE wave launch:
+    /// - Blocks intra-formation duplicate work signatures or overlapping normalized `assigned_files`.
+    /// - In `ProjectScoped` mode, acquires a fenced `IProjectContextBridge` `InProgress` claim
+    ///   (`claim_or_dedup_work`) BEFORE launching the specialist so concurrent Kanban bots or
+    ///   sibling swarm waves cannot race and duplicate the same deliverable (eliminating TOCTOU!).
+    ///
+    /// Returns `Ok(Option<(project_id, record_id, fencing_epoch)>)` when admitted, or
+    /// `Err(SwarmItemReport)` when short-circuited as duplicate/in-progress work.
+    pub(crate) fn claim_swarm_assignment_or_dedup(
         &self,
         assign: &SwarmAssignment,
         formation_claimed_sigs: &mut BTreeSet<String>,
         formation_claimed_files: &mut BTreeSet<String>,
-    ) -> Option<SwarmItemReport> {
+    ) -> Result<Option<(String, String, u64)>, SwarmItemReport> {
         let sig = crate::domain::types::context_bridge_types::normalize_work_signature(
             &assign.objective,
             &assign.assigned_files,
         );
         if !formation_claimed_sigs.insert(sig) {
-            return Some(SwarmItemReport {
+            return Err(SwarmItemReport {
                 id: assign.id.clone(),
                 role: assign.role.clone(),
                 outcome: EngineTickOutcome::Completed,
@@ -283,7 +358,7 @@ impl AgentEngine {
             .filter(|f| !f.is_empty())
             .collect();
         if let Some(conflict_file) = norm_files.iter().find(|f| formation_claimed_files.contains(*f)) {
-            return Some(SwarmItemReport {
+            return Err(SwarmItemReport {
                 id: assign.id.clone(),
                 role: assign.role.clone(),
                 outcome: EngineTickOutcome::Completed,
@@ -293,55 +368,85 @@ impl AgentEngine {
                 duration_ms: 0,
             });
         }
+        let mut fenced_claim = None;
         if let ContextScope::ProjectScoped { ref project_id, .. } = self.context_scope {
-            if let Some(hit) = self.project_bridge.peek_or_record_handoff_dedup(
+            use crate::domain::types::context_bridge_types::WorkClaimDisposition;
+            match self.project_bridge.claim_or_dedup_work(
                 project_id,
                 &format!("swarm:{}", assign.id),
                 &assign.objective,
-                &assign.assigned_files,
+                assign.assigned_files.clone(),
             ) {
-                return Some(SwarmItemReport {
-                    id: assign.id.clone(),
-                    role: assign.role.clone(),
-                    outcome: EngineTickOutcome::Completed,
-                    response: format!("DEDUP_SWARM_BRIDGE_HIT: Project bridge already owns/completed this deliverable ({hit:?})."),
-                    duration_ms: 0,
-                });
+                Ok(WorkClaimDisposition::Claimed(rec)) => {
+                    fenced_claim = Some((project_id.clone(), rec.id, rec.fencing_epoch));
+                }
+                Ok(WorkClaimDisposition::AlreadyCompleted(hit)) => {
+                    return Err(SwarmItemReport {
+                        id: assign.id.clone(),
+                        role: assign.role.clone(),
+                        outcome: EngineTickOutcome::Completed,
+                        response: format!("DEDUP_SWARM_BRIDGE_HIT: Project bridge already completed '{}' (by {}, finality={}).", hit.title, hit.owner_bot_id, hit.finality.as_str()),
+                        duration_ms: 0,
+                    });
+                }
+                Ok(WorkClaimDisposition::AlreadyInProgress(hit)) => {
+                    return Err(SwarmItemReport {
+                        id: assign.id.clone(),
+                        role: assign.role.clone(),
+                        outcome: EngineTickOutcome::Completed,
+                        response: format!("DEDUP_SWARM_BRIDGE_HIT: Project bridge already has active claim '{}' owned by '{}'.", hit.title, hit.owner_bot_id),
+                        duration_ms: 0,
+                    });
+                }
+                Err(_) => {}
             }
         }
         for nf in norm_files {
             formation_claimed_files.insert(nf);
         }
-        None
+        Ok(fenced_claim)
     }
 
-    /// Settles a completed `ProjectScoped` swarm specialist's verified deliverable into
-    /// `IProjectContextBridge` so subsequent waves, turns, and sibling bots never duplicate it.
+    /// Settles a fenced `ProjectScoped` swarm specialist claim into `IProjectContextBridge` with
+    /// CAS/receipt-verified file hashes on completion, or releases the aborted claim on failure!
     pub(crate) fn settle_swarm_specialist_to_project_bridge(
         &self,
         assign: &SwarmAssignment,
         rep: &SwarmItemReport,
+        fenced_claim: Option<(String, String, u64)>,
+        turn_receipt_id: Option<&str>,
+        verified_hashes: BTreeMap<String, String>,
     ) {
-        if rep.outcome != EngineTickOutcome::Completed
-            || rep.response.contains("DEDUP_SWARM_BRIDGE_HIT")
-        {
+        if rep.response.contains("DEDUP_SWARM_BRIDGE_HIT") {
             return;
         }
-        let ContextScope::ProjectScoped { ref project_id, .. } = self.context_scope else {
+        if rep.outcome != EngineTickOutcome::Completed {
+            if let Some((pid, rid, _)) = fenced_claim {
+                let _ = self.project_bridge.release_aborted_claim(&pid, &rid);
+            }
             return;
+        }
+        let (pid, rid, fence) = match fenced_claim {
+            Some((p, r, f)) => (p, r, Some(f)),
+            None => match &self.context_scope {
+                ContextScope::ProjectScoped { project_id, .. } => {
+                    (project_id.clone(), format!("swarm-{}-{}", assign.id, now_ms()), None)
+                }
+                _ => return,
+            },
         };
         let ws = self.workspace_root.to_str();
         let summary = format!("Swarm specialist '{}' ({}): {}", assign.id, assign.role, assign.objective);
         let _ = self.project_bridge.complete_work_verified(
-            project_id,
-            &format!("swarm-{}-{}", assign.id, now_ms()),
+            &pid,
+            &rid,
             &format!("swarm:{}", assign.id),
-            None,
-            None,
+            fence,
+            turn_receipt_id,
             ws,
             &summary,
             assign.assigned_files.clone(),
-            BTreeMap::new(),
+            verified_hashes,
         );
     }
 

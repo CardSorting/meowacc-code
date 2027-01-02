@@ -1,7 +1,7 @@
 // [LAYER: DOMAIN]
 use crate::domain::types::messages::{Role, SessionMessage};
 use crate::domain::types::runtime::ExecutionPosture;
-use crate::plumbing::hash_and_math::fnv1a_32;
+use crate::plumbing::hash_and_math::{fnv1a_32, Fnv1aStreamWriter};
 use crate::plumbing::schema_and_sse::redact_endpoint_for_display;
 use crate::plumbing::secret_redactor::DeterministicSecretRedactor;
 use crate::plumbing::text_tokens::{estimate_text_tokens, safe_utf8_prefix};
@@ -23,15 +23,18 @@ pub struct PrefixFingerprint {
 }
 
 impl PrefixFingerprint {
+    /// Streams FNV-1a directly over `system_prompt` and `tools_wire` with **0 intermediate
+    /// `serde_json::to_string` or `combined_buf` Vec allocations**, producing byte-identical hashes.
     pub fn from_wire_prefix(system_prompt: &str, tools_wire: &[Value]) -> Self {
         let sys_h = fnv1a_32(system_prompt.as_bytes());
-        let tools_serialized = serde_json::to_string(tools_wire).unwrap_or_default();
-        let tools_h = fnv1a_32(tools_serialized.as_bytes());
-        let mut combined_buf = Vec::with_capacity(system_prompt.len() + tools_serialized.len() + 1);
-        combined_buf.extend_from_slice(system_prompt.as_bytes());
-        combined_buf.push(0x1f);
-        combined_buf.extend_from_slice(tools_serialized.as_bytes());
-        let comb_h = fnv1a_32(&combined_buf);
+        let mut tools_writer = Fnv1aStreamWriter::new();
+        let _ = serde_json::to_writer(&mut tools_writer, tools_wire);
+        let tools_h = tools_writer.finish_hash();
+
+        let mut comb_writer = Fnv1aStreamWriter::with_seed(sys_h);
+        comb_writer.update(&[0x1f]);
+        let _ = serde_json::to_writer(&mut comb_writer, tools_wire);
+        let comb_h = comb_writer.finish_hash();
         Self {
             system_hash: format!("{sys_h:08x}"),
             tools_hash: format!("{tools_h:08x}"),

@@ -297,6 +297,14 @@ pub const MAX_SPILL_ENTRIES: usize = 64;
 /// Maximum total memory byte budget retained across all spill vault entries (16 MiB).
 pub const MAX_SPILL_BYTES: usize = 16 * 1024 * 1024;
 
+/// Structured JSON-preserving governed output from `ToolOutputGovernor::govern_structured`.
+#[derive(Debug, Clone)]
+pub struct GovernedStructuredOutput {
+    pub output_value: Value,
+    pub was_truncated: bool,
+    pub spill_id: Option<String>,
+}
+
 /// Clamps oversized tool outputs to head+tail previews, redacts secrets, and retains full outputs
 /// in an entry- AND byte-bounded O(1) `IntrusiveLru` spill vault (eliminating giant-stdout OOM risk).
 pub struct ToolOutputGovernor {
@@ -426,6 +434,99 @@ impl ToolOutputGovernor {
             output_text: joined,
             was_truncated: true,
             spill_id: Some(spill_id),
+        }
+    }
+
+    /// Structured JSON-preserving output governor: enforces real line/char caps on inner
+    /// multiline text fields (`content`, `stdout`, `stderr`, `tree`, `diff`, `text`) and large
+    /// lists (`matches`, `entries`, `files`, `symbols`), archiving REAL unescaped lines for
+    /// `retrieve_spill_content` without double-JSON-escaping truncated wire payloads.
+    pub fn govern_structured(&mut self, output: &Value) -> GovernedStructuredOutput {
+        const INNER_MAX_LINES: usize = 200;
+        const INNER_MAX_CHARS: usize = 10_000;
+        const MAX_ARRAY_ITEMS: usize = 100;
+
+        if let Some(obj) = output.as_object() {
+            for field in ["content", "stdout", "stderr", "tree", "diff", "text"] {
+                if let Some(raw_text) = obj.get(field).and_then(Value::as_str) {
+                    let redacted = DeterministicSecretRedactor::redact(raw_text);
+                    let next_id = format!("spill_{}", self.seq + 1);
+                    if let Some((preview, owned)) =
+                        crate::plumbing::wire_projection::build_multiline_text_spill_preview(
+                            &redacted,
+                            &next_id,
+                            INNER_MAX_LINES,
+                            INNER_MAX_CHARS,
+                        )
+                    {
+                        self.seq += 1;
+                        let spill_bytes = redacted.len().saturating_add(owned.len() * 24).max(64);
+                        self.spills.insert(next_id.clone(), owned, spill_bytes);
+                        let mut updated = obj.clone();
+                        updated.insert(field.to_string(), Value::String(preview));
+                        updated.insert("truncated".to_string(), Value::Bool(true));
+                        let candidate = Value::Object(updated);
+                        let ser = DeterministicSecretRedactor::redact(
+                            &serde_json::to_string(&candidate).unwrap_or_default(),
+                        );
+                        if ser.len() <= self.max_chars {
+                            let parsed = serde_json::from_str::<Value>(&ser).unwrap_or(candidate);
+                            return GovernedStructuredOutput {
+                                output_value: parsed,
+                                was_truncated: true,
+                                spill_id: Some(next_id),
+                            };
+                        }
+                    }
+                }
+            }
+            for arr_key in ["matches", "entries", "files", "symbols"] {
+                if let Some(arr) = obj.get(arr_key).and_then(Value::as_array) {
+                    if let Some((kept, omitted, owned)) =
+                        crate::plumbing::wire_projection::build_array_spill_preview(
+                            arr,
+                            MAX_ARRAY_ITEMS,
+                            INNER_MAX_CHARS,
+                            DeterministicSecretRedactor::redact,
+                        )
+                    {
+                        self.seq += 1;
+                        let spill_id = format!("spill_{}", self.seq);
+                        let spill_bytes: usize =
+                            owned.iter().map(|s| s.len() + 24).sum::<usize>().max(64);
+                        self.spills.insert(spill_id.clone(), owned, spill_bytes);
+                        let mut updated = obj.clone();
+                        updated.insert(arr_key.to_string(), Value::Array(kept));
+                        updated.insert("truncated".to_string(), Value::Bool(true));
+                        updated.insert("omittedItems".to_string(), json!(omitted));
+                        let candidate = Value::Object(updated);
+                        let ser = DeterministicSecretRedactor::redact(
+                            &serde_json::to_string(&candidate).unwrap_or_default(),
+                        );
+                        if ser.len() <= self.max_chars {
+                            let parsed = serde_json::from_str::<Value>(&ser).unwrap_or(candidate);
+                            return GovernedStructuredOutput {
+                                output_value: parsed,
+                                was_truncated: true,
+                                spill_id: Some(spill_id),
+                            };
+                        }
+                    }
+                }
+            }
+        }
+        let g = self.govern(output);
+        let output_value = if g.spill_id.is_none()
+            && (g.output_text.starts_with('{') || g.output_text.starts_with('['))
+        {
+            serde_json::from_str::<Value>(&g.output_text).unwrap_or(Value::String(g.output_text))
+        } else {
+            Value::String(g.output_text)
+        };
+        GovernedStructuredOutput {
+            output_value,
+            was_truncated: g.was_truncated,
+            spill_id: g.spill_id,
         }
     }
 

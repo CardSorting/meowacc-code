@@ -123,6 +123,22 @@ pub trait ICuaSessionPersistence: Send + Sync {
         self.save_scopes(scopes)?;
         Ok(true)
     }
+    /// Encodes borrowed scopes directly into wire bytes without requiring a full `BTreeMap::clone()`.
+    /// Returns `Ok(None)` for custom/mock stores that prefer `save_scopes_versioned`.
+    fn encode_scopes_borrowed(
+        &self,
+        _scopes: &std::collections::BTreeMap<String, crate::domain::cua_session_bridge::CuaScopeLedger>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+    /// Writes pre-encoded bridge bytes under monotonic version fencing after releasing in-memory locks.
+    fn save_encoded_scopes_versioned(
+        &self,
+        _version: u64,
+        _encoded: &[u8],
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
 }
 
 /// Contractual sovereignty marker for the concrete `FileCuaSessionPersistence` adapter.

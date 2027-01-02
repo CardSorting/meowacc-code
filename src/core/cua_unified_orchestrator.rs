@@ -75,21 +75,43 @@ impl Drop for CuaClaimGuard<'_> {
 
 impl ToolRegistry {
     /// Persists the current multi-scope `CuaSessionBridge` snapshot via `ICuaSessionPersistence`
-    /// using a monotonic version captured under the bridge lock so concurrent writers can NEVER
-    /// overwrite a newer persisted epoch with a stale snapshot (zero TOCTOU lost-update race).
+    /// using a monotonic version captured under the bridge lock. Skips disk I/O when unchanged and
+    /// encodes directly from `&BTreeMap<String, CuaScopeLedger>` (eliminating full 64-scope deep clones!).
     pub(crate) fn persist_cua_session_bridge(&self) {
         let Some(store) = lock_unpoison(&self.cua_session_persistence).clone() else {
             return;
         };
-        let (ver, scopes) = {
+        let (ver, encoded_opt, fallback_scopes) = {
             let br = lock_unpoison(&self.cua_session_bridge);
+            let fp = br.state_mutation_fingerprint();
+            let prev_fp = self
+                .cua_last_persisted_fp
+                .load(std::sync::atomic::Ordering::Acquire);
+            if fp == prev_fp && prev_fp != 0 {
+                return;
+            }
             let v = self
                 .cua_persist_version
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                 .saturating_add(1);
-            (v, br.export_scopes())
+            match store.encode_scopes_borrowed(br.scopes_ref()) {
+                Ok(Some(bytes)) => {
+                    self.cua_last_persisted_fp
+                        .store(fp, std::sync::atomic::Ordering::Release);
+                    (v, Some(bytes), None)
+                }
+                _ => {
+                    self.cua_last_persisted_fp
+                        .store(fp, std::sync::atomic::Ordering::Release);
+                    (v, None, Some(br.export_scopes()))
+                }
+            }
         };
-        let _ = store.save_scopes_versioned(ver, &scopes);
+        if let Some(bytes) = encoded_opt {
+            let _ = store.save_encoded_scopes_versioned(ver, &bytes);
+        } else if let Some(scopes) = fallback_scopes {
+            let _ = store.save_scopes_versioned(ver, &scopes);
+        }
     }
 
     /// Resolves multi-modality target arguments (`element_id`, `som_id`, `element_token`, or
@@ -216,8 +238,9 @@ impl ToolRegistry {
                 ),
             }
         };
+        let scope_key = self.cua_scope_key();
         let ui_rev = lock_unpoison(&self.cua_snapshot_ledger)
-            .current_revision_any_pid(&win_id)
+            .current_revision_for_scope(&scope_key, &win_id)
             .unwrap_or(0);
         (app, win_id, win_title, ui_rev, elem_count)
     }
@@ -397,7 +420,7 @@ impl ToolRegistry {
             .unwrap_or(&disp_win);
         let target_key = self.resolve_canonical_cua_target_key(act, args);
         let surface_rev = lock_unpoison(&self.cua_snapshot_ledger)
-            .current_revision_any_pid(window_id)
+            .current_revision_for_scope(&scope_key, window_id)
             .unwrap_or(ui_rev);
         let payload_owned = Self::canonical_cua_payload_string(args);
         let payload_text = payload_owned.as_deref();
@@ -648,99 +671,5 @@ impl ToolRegistry {
             self.persist_cua_session_bridge();
         }
         removed
-    }
-
-    /// Promotes the latest settled `DeltaObserved` claim in this scope to `PredicateVerified`.
-    pub(crate) fn promote_cua_predicate_verified(
-        &self,
-        window_title: &str,
-        predicate_summary: &str,
-    ) -> Option<String> {
-        let scope_key = self.cua_scope_key();
-        let bot_id = self.bot_owner_id();
-        let (_, _, _, ui_rev, _) = self.current_cua_surface_coordinates();
-        let promoted = lock_unpoison(&self.cua_session_bridge)
-            .promote_latest_to_predicate_verified(
-                &scope_key,
-                &bot_id,
-                window_title,
-                ui_rev,
-                predicate_summary,
-                now_ms(),
-            );
-        if promoted.is_some() {
-            self.persist_cua_session_bridge();
-        }
-        promoted
-    }
-
-    /// Atomically flushes `CuaSessionBridge` (versioned JSONB) during `RuntimeLifecycleGate` drain.
-    pub(crate) fn flush_cua_state_for_drain(&self) -> Result<(), String> {
-        if let Some(store) = lock_unpoison(&self.cua_session_persistence).clone() {
-            let (cv, cs) = {
-                let br = lock_unpoison(&self.cua_session_bridge);
-                let v = self
-                    .cua_persist_version
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                    .saturating_add(1);
-                (v, br.export_scopes())
-            };
-            store.save_scopes_versioned(cv, &cs)?;
-        }
-        Ok(())
-    }
-
-    /// Dispatches unified CUA orchestration, reconciliation, finality, and dedup status actions.
-    pub(crate) fn dispatch_cua_unified_action(
-        &self,
-        act: &str,
-        args: &Map<String, Value>,
-    ) -> Option<Result<Value, String>> {
-        if let Some(lease_res) = self.dispatch_cua_lease_action(act, args) {
-            return Some(lease_res);
-        }
-        match act {
-            "context_packet" | "session_context" | "orchestrator_context" => {
-                Some(Ok(self.build_unified_cua_context_packet()))
-            }
-            "reconcile_knowledge" | "reconcile_session" => {
-                let force_abort = args
-                    .get("force_abort")
-                    .or_else(|| args.get("forceAbort"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let report = self.reconcile_cua_session(force_abort);
-                Some(Ok(serde_json::to_value(report).unwrap_or(Value::Null)))
-            }
-            "finalize_session" | "settle_finality" => {
-                let summary = args
-                    .get("summary")
-                    .or_else(|| args.get("goal"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("CUA session finalized");
-                let report = self.finalize_cua_session(summary);
-                Some(Ok(serde_json::to_value(report).unwrap_or(Value::Null)))
-            }
-            "dedup_status" | "settlement_status" => {
-                let scope_key = self.cua_scope_key();
-                let br = lock_unpoison(&self.cua_session_bridge);
-                let snap = br.snapshot_scope(&scope_key);
-                let valid = br.verify_chain(&scope_key);
-                let seal_verified = br.verify_finality_seal(&scope_key);
-                Some(Ok(json!({
-                    "scopeKey": scope_key,
-                    "epoch": snap.epoch,
-                    "chainValid": valid,
-                    "chainHead": snap.chain_head,
-                    "finalitySealHash": snap.finality_seal_hash,
-                    "finalitySealVerified": seal_verified,
-                    "dedupHitsSaved": snap.dedup_hits_saved,
-                    "claims": snap.claims,
-                    "facts": snap.facts,
-                    "receiptsCount": snap.receipts.len()
-                })))
-            }
-            _ => None,
-        }
     }
 }

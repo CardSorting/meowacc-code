@@ -4,9 +4,81 @@ use crate::domain::types::tick_result::ProviderRequest;
 use crate::infrastructure::reasoning_shaper::is_claude_thinking_capable;
 use crate::plumbing::schema_and_sse::sanitize_tool_schema;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 
 const SYNTHETIC_TOOL_INTERRUPT_NOTE: &str =
     "[interrupted: missing tool_result synthesized for protocol continuity]";
+
+/// Zero-allocation fast-path continuity check: returns `false` when `raw` already obeys all
+/// tool-call / tool-result protocol invariants (99%+ of healthy LLM rounds), enabling
+/// `normalize_transcript_tool_continuity_cow` to return `Cow::Borrowed(raw)` with 0 clones!
+#[inline]
+pub fn transcript_needs_continuity_normalization(raw: &[SessionMessage]) -> bool {
+    // Fixed stack array covers up to 32 parallel tool calls per round with 0 heap allocations.
+    let mut pending: [&str; 32] = [""; 32];
+    let mut pending_len: usize = 0;
+
+    for msg in raw {
+        match msg.role {
+            Role::System => {
+                if pending_len > 0 {
+                    return true;
+                }
+            }
+            Role::Tool => {
+                if pending_len == 0 {
+                    return true;
+                }
+                let Some(cid) = msg.tool_call_id.as_deref().filter(|s| !s.is_empty()) else {
+                    return true;
+                };
+                if msg.name.as_deref().unwrap_or("").is_empty() {
+                    return true;
+                }
+                if let Some(pos) = pending[..pending_len].iter().position(|&pid| pid == cid) {
+                    pending[pos] = pending[pending_len - 1];
+                    pending_len -= 1;
+                } else {
+                    return true;
+                }
+            }
+            Role::User => {
+                if pending_len > 0 {
+                    return true;
+                }
+            }
+            Role::Assistant => {
+                if pending_len > 0 {
+                    return true;
+                }
+                if let Some(calls) = msg.tool_calls.as_deref().filter(|c| !c.is_empty()) {
+                    if calls.len() > pending.len() {
+                        return true;
+                    }
+                    for tc in calls {
+                        if tc.id.trim().is_empty() {
+                            return true;
+                        }
+                        pending[pending_len] = tc.id.as_str();
+                        pending_len += 1;
+                    }
+                }
+            }
+        }
+    }
+    pending_len > 0
+}
+
+/// Zero-allocation borrow-first bidirectional tool-call/result continuity normalizer.
+/// Returns `Cow::Borrowed(raw)` (0 heap allocations!) on already-valid transcripts, and only
+/// allocates repaired copies when dangling tool calls, orphan tool outputs, or mid-round system
+/// notes are actually present.
+pub fn normalize_transcript_tool_continuity_cow(raw: &[SessionMessage]) -> Cow<'_, [SessionMessage]> {
+    if !transcript_needs_continuity_normalization(raw) {
+        return Cow::Borrowed(raw);
+    }
+    Cow::Owned(normalize_transcript_tool_continuity(raw))
+}
 
 /// Repairs bidirectional tool-call / tool-result protocol continuity across all 4 wire dialects:
 /// 1. Synthesizes missing `Role::Tool` outputs for dangling `Assistant.tool_calls` (after cancellation/failover).
@@ -123,12 +195,12 @@ pub(crate) fn build_anthropic_messages_payload(
     endpoint: &str,
     req: &ProviderRequest,
 ) -> Value {
-    let normalized_messages = normalize_transcript_tool_continuity(&req.messages);
+    let normalized_messages = normalize_transcript_tool_continuity_cow(&req.messages);
     let mut system_parts = Vec::new();
     let mut messages: Vec<Value> = Vec::new();
     let mut conversation_started = false;
 
-    for m in &normalized_messages {
+    for m in normalized_messages.iter() {
         match m.role {
             Role::System if !m.content.trim().is_empty() => {
                 if !conversation_started {

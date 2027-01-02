@@ -156,6 +156,10 @@ pub struct CuaActionClaim {
     pub in_progress: bool,
     pub delta_count: usize,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub payload_digest: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub post_action_signature: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence_hash: Option<String>,
     #[serde(default)]
@@ -222,21 +226,25 @@ pub fn normalize_cua_fact_key(raw: &str) -> String {
     out.trim_matches('-').chars().take(96).collect()
 }
 
-/// Computes a deterministic SHA-256 signature for a mutating desktop action at a specific UI revision
-/// so duplicate/triple calls against the same unchanged desktop state deduplicate reliably.
-pub fn normalize_cua_action_signature(
+/// Computes the short canonical SHA-256 digest of an optional CUA text payload.
+pub fn compute_cua_payload_digest(payload_text: Option<&str>) -> String {
+    payload_text
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| sha256_hex(s.as_bytes())[..16].to_string())
+        .unwrap_or_default()
+}
+
+/// Computes a deterministic SHA-256 signature from a precomputed `payload_digest` at a specific
+/// UI revision (used for both pre-action admission and post-action settlement binding).
+pub fn normalize_cua_action_signature_with_digest(
     app_name: &str,
     window_id: &str,
     action_name: &str,
     target_key: &str,
-    payload_text: Option<&str>,
+    payload_digest: &str,
     ui_tree_revision: u64,
 ) -> String {
-    let payload_digest = payload_text
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| sha256_hex(s.as_bytes())[..16].to_string())
-        .unwrap_or_default();
     let canonical = format!(
         "cua:v1|app={}|win={}|act={}|tgt={}|pay={}|rev={}",
         app_name.trim().to_ascii_lowercase(),
@@ -247,6 +255,27 @@ pub fn normalize_cua_action_signature(
         ui_tree_revision,
     );
     sha256_hex(canonical.as_bytes())[..24].to_string()
+}
+
+/// Computes a deterministic SHA-256 signature for a mutating desktop action at a specific UI revision
+/// so duplicate/triple calls against the same unchanged desktop state deduplicate reliably.
+pub fn normalize_cua_action_signature(
+    app_name: &str,
+    window_id: &str,
+    action_name: &str,
+    target_key: &str,
+    payload_text: Option<&str>,
+    ui_tree_revision: u64,
+) -> String {
+    let payload_digest = compute_cua_payload_digest(payload_text);
+    normalize_cua_action_signature_with_digest(
+        app_name,
+        window_id,
+        action_name,
+        target_key,
+        &payload_digest,
+        ui_tree_revision,
+    )
 }
 
 /// Computes the deterministic SHA-256 hash of a `CuaSettlementReceipt` chained to `prev_hash`.

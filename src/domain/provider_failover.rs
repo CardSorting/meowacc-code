@@ -652,6 +652,94 @@ pub fn is_synthetic_runtime_user_message(content: &str) -> bool {
         || t.starts_with("[CUA SESSION BRIDGE")
 }
 
+/// Returns `true` when a `Role::Tool` message indicates an ACTUAL tool/command failure rather than
+/// source code text containing words like `"panic"` or `"traceback"` inside a successful read.
+pub fn tool_message_has_real_error_signal(tool_name: &str, content: &str) -> bool {
+    let canon = crate::plumbing::text_tokens::canonical_tool_name(tool_name);
+    let is_read_only_probe = matches!(
+        canon,
+        "view_file"
+            | "list_dir"
+            | "find_files"
+            | "grep_search"
+            | "search_symbols"
+            | "file_info"
+            | "directory_tree"
+            | "search_memory"
+            | "list_skills"
+            | "use_skill"
+            | "tool_search"
+            | "retrieve_spill_content"
+    );
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(content) {
+        if val.get("success").and_then(|v| v.as_bool()) == Some(false) {
+            return true;
+        }
+        if is_read_only_probe {
+            return false;
+        }
+        if let Some(err) = val.get("error").and_then(|v| v.as_str()) {
+            if !err.trim().is_empty() {
+                return true;
+            }
+        }
+        if let Some(out) = val.get("output") {
+            if let Some(code) = out.get("exitCode").and_then(|v| v.as_i64()) {
+                if code != 0 {
+                    return true;
+                }
+                // Clean exit_0 command: only flag if stderr explicitly carries an error signal.
+                return out
+                    .get("stderr")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.trim().is_empty() && prompt_has_error_signal(s));
+            }
+            if out.get("success").and_then(|v| v.as_bool()) == Some(false) {
+                return true;
+            }
+            if let Some(steps) = out.get("steps").and_then(|v| v.as_array()) {
+                return steps.iter().any(|st| {
+                    st.get("success").and_then(|v| v.as_bool()) == Some(false)
+                        || st
+                            .pointer("/output/exitCode")
+                            .and_then(|v| v.as_i64())
+                            .is_some_and(|c| c != 0)
+                });
+            }
+        }
+        return false;
+    }
+    if is_read_only_probe {
+        return false;
+    }
+    prompt_has_error_signal(content)
+}
+
+/// Returns `true` when a multi-round coding turn is progressing cleanly (all recent tools succeeded
+/// with zero errors/thrash) on a non-high-complexity user prompt, preventing `round >= 3` from
+/// blindly locking rounds 3..31 to `"high"` reasoning effort.
+pub fn is_routine_progressing_coding_followup(
+    prompt: &str,
+    round: usize,
+    recent_tools: &[(&str, &str)],
+    has_recent_error_signal: bool,
+    had_liveness_or_recovery: bool,
+) -> bool {
+    if round < 2 || has_recent_error_signal || had_liveness_or_recovery || recent_tools.is_empty() {
+        return false;
+    }
+    if resolve_adaptive_reasoning_effort(None, prompt, 1, false) == "high" {
+        return false;
+    }
+    recent_tools.iter().all(|(name, content)| {
+        !tool_message_has_real_error_signal(name, content)
+            && !content.contains("\"unchangedSincePriorRead\":true")
+            && !content.contains("\"efficiencyHint\"")
+            && !content.contains("stuck_guard")
+            && !content.contains("oscillation_guard")
+    })
+}
+
 /// Context-pressure- and recovery-aware adaptive reasoning effort resolver:
 /// - Always preserves explicit user overrides (`low`, `medium`, `high`, `xhigh`, `none`).
 /// - Under severe context pressure (`>= 92%`), gracefully steps adaptive effort down to `"low"`
@@ -678,17 +766,25 @@ pub fn resolve_resilient_reasoning_effort(
     if context_utilization_pct >= 92.0 {
         return "low".to_string();
     }
+    let clean_prompt = crate::plumbing::wire_projection::strip_runtime_envelopes(prompt);
+    if round == 0
+        && !has_recent_error_signal
+        && !had_liveness_or_recovery
+        && crate::plumbing::wire_projection::is_lightweight_conversational_prompt(&clean_prompt)
+    {
+        return "low".to_string();
+    }
     if is_routine_cua_step
         && !has_recent_error_signal
         && !had_liveness_or_recovery
-        && !prompt_has_error_signal(prompt)
+        && !prompt_has_error_signal(&clean_prompt)
     {
         return "low".to_string();
     }
     let base = if had_liveness_or_recovery {
         "high".to_string()
     } else {
-        resolve_adaptive_reasoning_effort(configured, prompt, round, has_recent_error_signal)
+        resolve_adaptive_reasoning_effort(configured, &clean_prompt, round, has_recent_error_signal)
     };
     if context_utilization_pct >= 85.0 && matches!(base.as_str(), "high" | "xhigh" | "max") {
         return "medium".to_string();

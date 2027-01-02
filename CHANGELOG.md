@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.1.54] - 2027-01-01
+
+### Added & Improved
+- **Per-Turn Token & KV-Cache Efficiency**: Stripped runtime context envelopes before adaptive reasoning classification, tightened structured tool error detection, stabilized Turn-1→Turn-2 KV-cache prefixes, compacted native/specialist tool schemas (Turn-1 baseline `2,332` input tokens), added 300-line default `view_file` pagination with unchanged re-read elision, and added compact wire projection for directory/search/batch tool outputs.
+- **Unified Computer-Use Reconciliation & Multi-Session Safety**: Unified cross-tool action signatures with post-action revision binding (`R` and `R+1`), centralized outcome classification so no-op and precondition blocks remain cleanly retryable, added fail-fast ownership and per-step deduplication for browser batches, and added mid-turn cross-session context delta injection with pre-wave claim fencing.
+- **Zero-Allocation Hot Paths & Faster Builds**: Added streaming zero-allocation prefix hashing, in-place screenshot/snapshot folding, copy-on-write multi-dialect transcript normalization, single-pass native client RPC loops, parallel ThinLTO release compilation, and incremental-cache-preserving verification (`23/23` gates, `741` Rust lib tests, `462` Swift tests).
+- **macOS Native App**: Bundled `heav3ns-micro v1.1.54` inside Developer-ID-signed `MEOWACC.app v16.5.53` (build `1703`).
+
+---
+
 ## [1.1.53] - 2027-01-01
 
 ### Hardening & Release Engineering

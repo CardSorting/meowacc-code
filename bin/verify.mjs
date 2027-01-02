@@ -19,6 +19,7 @@ function main() {
   const args = new Set(process.argv.slice(2));
   const quickMode = args.has("--quick");
   const skipFullLib = args.has("--skip-lib");
+  const cleanDebug = args.has("--clean-debug");
   const results = [];
   let failed = false;
 
@@ -29,16 +30,22 @@ function main() {
       stdio: opts.capture ? "pipe" : "inherit",
       encoding: "utf8",
       maxBuffer: 20 * 1024 * 1024,
-      env: { ...process.env, ...(opts.env || {}) },
+      env: { CARGO_NET_GIT_FETCH_WITH_CLI: "true", ...process.env, ...(opts.env || {}) },
     });
     const elapsedMs = Date.now() - start;
     const ok = proc.status === 0;
     if (!ok) {
       failed = true;
       if (opts.capture) {
-        if (proc.stdout) process.stderr.write(proc.stdout.slice(-2000));
-        if (proc.stderr) process.stderr.write(proc.stderr.slice(-2000));
+        if (proc.stdout) process.stderr.write(proc.stdout.slice(-3000));
+        if (proc.stderr) process.stderr.write(proc.stderr.slice(-3000));
       }
+    } else if (opts.summaryFilter && proc.stdout) {
+      const filtered = proc.stdout
+        .split("\n")
+        .filter((line) => opts.summaryFilter.test(line))
+        .join("\n");
+      if (filtered) process.stdout.write(filtered + "\n");
     }
     results.push({ name, ok, elapsedMs, status: proc.status });
     process.stdout.write(
@@ -48,14 +55,12 @@ function main() {
   }
 
   // Gate 1: MEOW-JOY Joyzoning, Repo Rot, 5-Pillar Doctor & Trust Scan (via portable bin/meow-joy.mjs)
-  runGate("MEOW-JOY Joyzoning + Repo Rot", process.execPath, [
-    "bin/meow-joy.mjs",
-    "check",
-    ".",
-    "--rot",
-    "--theme",
-    "zenith",
-  ]);
+  runGate(
+    "MEOW-JOY Joyzoning + Repo Rot",
+    process.execPath,
+    ["bin/meow-joy.mjs", "check", ".", "--rot", "--theme", "zenith"],
+    { capture: true, summaryFilter: /^(MEOW-JOY|Status:|Files:|Perf:|Repo Rot Index:)/ }
+  );
   runGate("MEOW-JOY 5-Pillar Doctor", process.execPath, [
     "bin/meow-joy.mjs",
     "doctor",
@@ -119,6 +124,8 @@ function main() {
     "test",
     "--test",
     "reap_zero_alloc_gate",
+    "--test",
+    "reap_pass3_zero_alloc_gate",
     "--test",
     "reap_adversarial_fuzz",
     "--test",
@@ -191,7 +198,12 @@ function main() {
 
   // Gate 5: Release Build, Pre-Tokio Sync --headless-probe & Empirical Benchmarks
   if (!quickMode) {
-    const buildFull = runGate("Release Build (default full)", "cargo", ["build", "--release"]);
+    const buildFull = runGate("Release Build (default full)", "cargo", [
+      "build",
+      "--release",
+      "--bin",
+      "heav3ns-micro",
+    ]);
     if (buildFull.ok && fs.existsSync("target/release/heav3ns-micro")) {
       const fullBytes = fs.statSync("target/release/heav3ns-micro").size;
       process.stdout.write(
@@ -265,9 +277,9 @@ function main() {
     }
   }
 
-  // In full verification mode, reclaim scratch debug build artifacts across root and standalone
-  // sub-crates before Gate 6 so release binaries stay intact and 5-pillar Doctor stays clean.
-  if (!quickMode) {
+  // Preserve Cargo's incremental debug caches by default so repeated verify runs finish in
+  // seconds instead of recompiling 200+ crates from scratch; pass `--clean-debug` to reclaim disk.
+  if (cleanDebug) {
     for (const debugDir of [
       "target/debug",
       "crates/heav3ns-edge/target/debug",

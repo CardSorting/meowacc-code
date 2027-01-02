@@ -189,7 +189,7 @@ impl ToolRegistry {
                 .governor
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .govern(&rec.output);
+                .govern_structured(&rec.output);
             let mut step_obj = json!({
                 "stepId": rec.call_id,
                 "tool": rec.name,
@@ -197,7 +197,7 @@ impl ToolRegistry {
                 "denied": rec.denied.unwrap_or(false),
                 "durationMs": rec.duration_ms,
                 "error": rec.error,
-                "output": governed.output_text,
+                "output": governed.output_value,
                 "spillId": governed.spill_id,
             });
             if canonical_tool_name(&rec.name) == "run_command" {
@@ -277,9 +277,19 @@ impl ToolRegistry {
             }
         }
         let is_effective_mutation = cua_strategy.is_effective_mutation(&act, args);
+        let claim_act: String = if matches!(act.as_str(), "orchestrate" | "closed_loop") {
+            args.get("target_action")
+                .or_else(|| args.get("sub_action"))
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "click".to_string())
+        } else {
+            act.clone()
+        };
         let mut active_cua_guard = None;
         if is_effective_mutation {
-            match self.claim_cua_mutating_action(&act, args) {
+            match self.claim_cua_mutating_action(&claim_act, args) {
                 Ok(guard) => active_cua_guard = Some(guard),
                 Err(dedup_payload) => return Ok((dedup_payload, false)),
             }
@@ -342,17 +352,33 @@ impl ToolRegistry {
                     disp.sync_from_native_observation(&resp.payload);
                 }
                 let mut out = resp.payload;
-                if is_cua_observation_action(&act) {
+                let post_rev = if is_cua_observation_action(&act) {
                     self.postprocess_cua_observation(args, &mut out);
-                }
+                    out.get("uiTreeRevision").and_then(Value::as_u64).unwrap_or(0)
+                } else {
+                    self.sync_display_snapshot_revision()
+                };
                 if let Some(guard) = active_cua_guard.take() {
                     let claim_id = guard.claim().claim_id.clone();
                     let scope_key = guard.claim().scope_key.clone();
-                    let deltas = out.get("changedCount").and_then(Value::as_u64).unwrap_or(1) as usize;
-                    guard.settle(true, deltas, false, &format!("native:{act}"));
+                    let finality = self.settle_cua_guard_from_payload(
+                        guard,
+                        &out,
+                        true,
+                        &format!("native:{act}"),
+                    );
                     if let Some(obj) = out.as_object_mut() {
                         obj.insert("settlementClaimId".to_string(), json!(claim_id));
                         obj.insert("scopeKey".to_string(), json!(scope_key));
+                        obj.insert(
+                            "cuaSettlement".to_string(),
+                            json!({
+                                "scopeKey": scope_key,
+                                "claimId": claim_id,
+                                "finality": finality,
+                                "uiTreeRevision": post_rev
+                            }),
+                        );
                     }
                 }
                 if let Some(obj) = out.as_object_mut() {
@@ -411,17 +437,37 @@ impl ToolRegistry {
                     Some((t, e)) => (Some(t), Some(e)),
                     None => (None, None),
                 };
-                let mut val = self.computer_orchestrator.execute_closed_loop_cycle_with_bridge(
+                let mut val = match self.computer_orchestrator.execute_closed_loop_cycle_with_bridge(
                     goal, &contract, bridge.as_ref(), tok, ep, cancel_token,
-                )?;
-                let ok = val.get("success").and_then(Value::as_bool).unwrap_or(false);
+                ) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        if let Some(guard) = active_cua_guard.take() {
+                            let lower = e.to_ascii_lowercase();
+                            if lower.contains("timeout") || lower.contains("timed out") || lower.contains("eof") {
+                                guard.settle_ambiguous(&format!("orchestrate_timeout: {e}"));
+                            }
+                        }
+                        return Err(e);
+                    }
+                };
+                let post_rev = self.sync_display_snapshot_revision();
                 if let Some(guard) = active_cua_guard.take() {
                     let claim_id = guard.claim().claim_id.clone();
                     let scope_key = guard.claim().scope_key.clone();
-                    guard.settle(ok, usize::from(ok), ok, goal);
+                    let finality = self.settle_cua_guard_from_payload(guard, &val, false, goal);
                     if let Some(obj) = val.as_object_mut() {
                         obj.insert("settlementClaimId".to_string(), json!(claim_id));
                         obj.insert("scopeKey".to_string(), json!(scope_key));
+                        obj.insert(
+                            "cuaSettlement".to_string(),
+                            json!({
+                                "scopeKey": scope_key,
+                                "claimId": claim_id,
+                                "finality": finality,
+                                "uiTreeRevision": post_rev
+                            }),
+                        );
                     }
                 }
                 Ok((val, false))
@@ -462,20 +508,36 @@ impl ToolRegistry {
                         .map_err(|_| "Display lock poisoned")?;
                     disp.execute_action(&val_args)?
                 };
-                if matches!(
+                let post_rev = if matches!(
                     act.as_str(),
                     "capture" | "capture_frame" | "screenshot" | "snapshot" | "list_elements" | "elements" | "som"
                 ) {
                     self.postprocess_cua_observation(args, &mut out);
-                }
+                    out.get("uiTreeRevision").and_then(Value::as_u64).unwrap_or(0)
+                } else {
+                    self.sync_display_snapshot_revision()
+                };
                 if let Some(guard) = active_cua_guard.take() {
                     let claim_id = guard.claim().claim_id.clone();
                     let scope_key = guard.claim().scope_key.clone();
-                    let ok = out.get("ok").and_then(Value::as_bool).unwrap_or(true);
-                    guard.settle(ok, usize::from(ok), false, &format!("virtual:{act}"));
+                    let finality = self.settle_cua_guard_from_payload(
+                        guard,
+                        &out,
+                        true,
+                        &format!("virtual:{act}"),
+                    );
                     if let Some(obj) = out.as_object_mut() {
                         obj.insert("settlementClaimId".to_string(), json!(claim_id));
                         obj.insert("scopeKey".to_string(), json!(scope_key));
+                        obj.insert(
+                            "cuaSettlement".to_string(),
+                            json!({
+                                "scopeKey": scope_key,
+                                "claimId": claim_id,
+                                "finality": finality,
+                                "uiTreeRevision": post_rev
+                            }),
+                        );
                     }
                 }
                 Ok((out, false))

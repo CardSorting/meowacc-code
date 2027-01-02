@@ -584,8 +584,9 @@ pub fn select_auto_routed_model_with_catalog(
             reason: "Explicitly configured model".to_string(),
         };
     }
-    let lower = prompt.to_ascii_lowercase();
-    let needs_deep = prompt.len() > 600
+    let clean_prompt = crate::plumbing::wire_projection::strip_runtime_envelopes(prompt);
+    let lower = clean_prompt.to_ascii_lowercase();
+    let needs_deep = clean_prompt.len() > 600
         || lower.contains("architect")
         || lower.contains("refactor")
         || lower.contains("audit")
@@ -653,11 +654,12 @@ pub fn resolve_adaptive_reasoning_effort(
         }
     }
 
-    if round >= 3 || has_recent_error_signal || prompt_has_error_signal(prompt) {
+    let clean_prompt = crate::plumbing::wire_projection::strip_runtime_envelopes(prompt);
+    if round >= 3 || has_recent_error_signal || prompt_has_error_signal(&clean_prompt) {
         return "high".to_string();
     }
 
-    let trimmed = prompt.trim();
+    let trimmed = clean_prompt.trim();
     if trimmed.len() >= 380 || trimmed.matches("```").count() >= 2 {
         return "high".to_string();
     }

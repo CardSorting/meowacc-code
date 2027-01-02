@@ -74,33 +74,46 @@ pub fn dispatch_fs_tool_cancellable<J: ITransactionJournal + ?Sized>(
             };
             let lines: Vec<&str> = sliced.lines().collect();
             let total_lines = lines.len();
+            let explicit_slice = args.get("startLine").is_some()
+                || args.get("endLine").is_some()
+                || args.get("contentOffset").is_some();
+            const DEFAULT_VIEW_FILE_AUTO_CAP_LINES: usize = 300;
             let start_line = args
                 .get("startLine")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(1)
                 .max(1) as usize;
+            let auto_capped = !explicit_slice && total_lines > DEFAULT_VIEW_FILE_AUTO_CAP_LINES;
             let end_line = args
                 .get("endLine")
                 .and_then(|v| v.as_u64())
                 .map(|v| v as usize)
-                .unwrap_or(total_lines)
+                .unwrap_or_else(|| {
+                    if auto_capped {
+                        DEFAULT_VIEW_FILE_AUTO_CAP_LINES
+                    } else {
+                        total_lines
+                    }
+                })
                 .min(total_lines);
             let out_content = if total_lines == 0 || start_line > end_line {
                 String::new()
             } else {
                 lines[start_line - 1..end_line].join("\n")
             };
-            Ok((
-                json!({
-                    "path": resolved.to_string_lossy(),
-                    "content": out_content,
-                    "startLine": start_line,
-                    "endLine": end_line,
-                    "totalLines": total_lines,
-                    "servedFromMemory": served_from_cache
-                }),
-                false,
-            ))
+            let mut payload = json!({
+                "path": resolved.to_string_lossy(),
+                "content": out_content,
+                "startLine": start_line,
+                "endLine": end_line,
+                "totalLines": total_lines,
+                "servedFromMemory": served_from_cache
+            });
+            if auto_capped {
+                payload["truncated"] = json!(true);
+                payload["nextStartLine"] = json!(end_line + 1);
+            }
+            Ok((payload, false))
         }
         "list_dir" => {
             let raw_path = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");

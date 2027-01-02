@@ -193,14 +193,17 @@ impl AgentEngine {
                 let Some(assign) = pending.remove(&id) else {
                     continue;
                 };
-                if let Some(dedup_rep) = self.check_swarm_assignment_dedup(
+                let fenced_claim = match self.claim_swarm_assignment_or_dedup(
                     &assign,
                     &mut formation_claimed_sigs,
                     &mut formation_claimed_files,
                 ) {
-                    wave_dedup_reports.push(dedup_rep);
-                    continue;
-                }
+                    Ok(c) => c,
+                    Err(dedup_rep) => {
+                        wave_dedup_reports.push(dedup_rep);
+                        continue;
+                    }
+                };
                 let dep_context =
                     Self::format_bounded_swarm_dep_context(&assign.depends_on, &completed);
 
@@ -255,6 +258,13 @@ impl AgentEngine {
                     input.should_defer = def;
                     let res = child_engine.tick(input).await;
                     let _ = self.sync_promoted_route_from(&child_engine);
+                    let turn_id = res.receipt.as_ref().map(|rc| rc.turn_id.clone());
+                    let mut hashes = BTreeMap::new();
+                    if let Some(ref rc) = res.receipt {
+                        for f in &rc.file_changes {
+                            hashes.insert(f.path.clone(), f.after_hash.clone());
+                        }
+                    }
                     let rep = SwarmItemReport {
                         id: assign.id.clone(),
                         role: assign.role.clone(),
@@ -262,7 +272,13 @@ impl AgentEngine {
                         response: res.response,
                         duration_ms: now_ms().saturating_sub(item_start),
                     };
-                    self.settle_swarm_specialist_to_project_bridge(&assign, &rep);
+                    self.settle_swarm_specialist_to_project_bridge(
+                        &assign,
+                        &rep,
+                        fenced_claim,
+                        turn_id.as_deref(),
+                        hashes,
+                    );
                     rep
                 });
             }

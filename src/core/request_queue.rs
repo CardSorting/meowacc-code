@@ -324,8 +324,8 @@ impl PromptComposer {
             }
         }
 
-        let mut composed = SessionCompactor::truncate_to_token_budget(
-            &raw_messages,
+        let mut composed = SessionCompactor::truncate_to_token_budget_owned(
+            raw_messages,
             available_history_tokens + system_tokens,
         );
 

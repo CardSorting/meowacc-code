@@ -7,9 +7,10 @@ use crate::infrastructure::reasoning_shaper::{
     is_gemini_thinking_capable, is_google_openai_compat_route, is_openai_reasoning_capable,
     scrub_openai_incompatible_temperature,
 };
-pub(crate) use crate::infrastructure::wire_dialects_anthropic::{
-    build_anthropic_messages_payload, normalize_transcript_tool_continuity,
-};
+pub(crate) use crate::infrastructure::wire_dialects_anthropic::build_anthropic_messages_payload;
+pub use crate::infrastructure::wire_dialects_anthropic::normalize_transcript_tool_continuity_cow;
+#[cfg(test)]
+pub(crate) use crate::infrastructure::wire_dialects_anthropic::normalize_transcript_tool_continuity;
 use crate::plumbing::schema_and_sse::{
     sanitize_tool_schema, sanitize_tool_schema_for_gemini, sanitize_tool_schema_for_responses,
 };
@@ -48,7 +49,7 @@ pub(crate) fn build_chat_completions_payload_with_endpoint(
     endpoint: &str,
     req: &ProviderRequest,
 ) -> Value {
-    let normalized_messages = normalize_transcript_tool_continuity(&req.messages);
+    let normalized_messages = normalize_transcript_tool_continuity_cow(&req.messages);
     let google_openai = is_google_openai_compat_route(provider_name, endpoint);
     let model_lower = req.model.to_ascii_lowercase();
     let prov_lower = provider_name.to_ascii_lowercase();
@@ -73,7 +74,9 @@ pub(crate) fn build_chat_completions_payload_with_endpoint(
         .iter()
         .rposition(|m| m.role == Role::User)
         .unwrap_or(0);
-    let messages: Vec<Value> = normalized_messages
+    let openrouter_anthropic_cache = prov_lower == "openrouter"
+        && (model_lower.starts_with("anthropic/") || model_lower.contains("claude"));
+    let mut messages: Vec<Value> = normalized_messages
         .iter()
         .enumerate()
         .map(|(msg_idx, m)| {
@@ -120,6 +123,56 @@ pub(crate) fn build_chat_completions_payload_with_endpoint(
             obj
         })
         .collect();
+    if openrouter_anthropic_cache && !messages.is_empty() {
+        let mark_ephemeral = |msg: &mut Value| {
+            if let Some(txt) = msg
+                .get("content")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string)
+            {
+                msg["content"] = json!([{
+                    "type": "text",
+                    "text": txt,
+                    "cache_control": { "type": "ephemeral" }
+                }]);
+            }
+        };
+        if messages[0].get("role").and_then(Value::as_str) == Some("system") {
+            mark_ephemeral(&mut messages[0]);
+        }
+        let len = messages.len();
+        if len > 1 {
+            // Breakpoint 1: newest non-empty message (caches full history for next round).
+            if let Some(tail_idx) = (1..len).rev().find(|&i| {
+                messages[i]
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty())
+            }) {
+                mark_ephemeral(&mut messages[tail_idx]);
+                // Breakpoint 2: last non-empty user/tool message strictly before the latest
+                // assistant message — lands on the EXACT prior round's cache write even under
+                // multi-tool parallel rounds (where naive `len - 3` misses!).
+                if let Some(last_asst_idx) = (1..tail_idx)
+                    .rev()
+                    .find(|&i| messages[i].get("role").and_then(Value::as_str) == Some("assistant"))
+                {
+                    if let Some(prev_anchor) = (1..last_asst_idx).rev().find(|&i| {
+                        matches!(
+                            messages[i].get("role").and_then(Value::as_str),
+                            Some("user" | "tool")
+                        ) && messages[i]
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| !s.trim().is_empty())
+                    }) {
+                        mark_ephemeral(&mut messages[prev_anchor]);
+                    }
+                }
+            }
+        }
+    }
 
     let is_xai = prov_lower == "xai" || prov_lower == "x-ai" || model_lower.starts_with("grok");
     let is_o_series = model_lower.starts_with("o1")
@@ -193,12 +246,12 @@ pub(crate) fn build_chat_completions_payload_with_endpoint(
 
 /// Builds a native OpenAI Responses API (`/v1/responses`) payload (`openai-codex`, `concentrate`).
 pub(crate) fn build_openai_responses_payload(provider_name: &str, req: &ProviderRequest) -> Value {
-    let normalized_messages = normalize_transcript_tool_continuity(&req.messages);
+    let normalized_messages = normalize_transcript_tool_continuity_cow(&req.messages);
     let mut leading_system = Vec::new();
     let mut input: Vec<Value> = Vec::new();
     let mut conversation_started = false;
 
-    for m in &normalized_messages {
+    for m in normalized_messages.iter() {
         match m.role {
             Role::System => {
                 if m.content.trim().is_empty() {
@@ -323,7 +376,7 @@ pub(crate) fn build_openai_responses_payload(provider_name: &str, req: &Provider
 /// Builds a Google Gemini (`:generateContent`) payload with sanitized schemas, `thoughtSignature`
 /// preservation, in-place mid-transcript `<system_note>` positioning, and `thinkingConfig`.
 pub(crate) fn build_google_gemini_payload(req: &ProviderRequest) -> Value {
-    let normalized_messages = normalize_transcript_tool_continuity(&req.messages);
+    let normalized_messages = normalize_transcript_tool_continuity_cow(&req.messages);
     let mut system_parts = Vec::new();
     let mut contents: Vec<Value> = Vec::new();
     let mut conversation_started = false;
@@ -343,7 +396,7 @@ pub(crate) fn build_google_gemini_payload(req: &ProviderRequest) -> Value {
         contents.push(json!({ "role": role, "parts": parts }));
     };
 
-    for m in &normalized_messages {
+    for m in normalized_messages.iter() {
         match m.role {
             Role::System if !m.content.trim().is_empty() => {
                 if !conversation_started {

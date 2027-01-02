@@ -116,12 +116,15 @@ pub mod pass20_cua_cursor_focus_trap_finality_tests;
 pub mod cua_operation_factory_tests;
 #[cfg(test)]
 pub mod cua_reconciliation_zenith_tests;
+pub mod cua_unified_dispatch;
 pub mod cua_unified_orchestrator;
 pub mod spatial_tool_dispatch;
 #[cfg(test)]
 pub mod cua_pass8_tests;
 #[cfg(test)]
 pub mod cua_settlement_tests;
+#[cfg(test)]
+pub mod cua_zenith_pass3_tests;
 #[cfg(test)]
 pub mod cua_zenith_salvage_tests;
 pub mod context_inspector;
@@ -234,6 +237,8 @@ pub mod tool_governor;
 pub mod tool_governor_cache;
 pub mod tool_registry;
 pub mod tool_specs;
+#[cfg(test)]
+pub mod token_kv_zenith_tests;
 #[cfg(test)]
 pub mod stall_remediation_tests;
 #[cfg(test)]

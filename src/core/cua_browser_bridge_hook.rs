@@ -9,6 +9,7 @@
 //! - Maps epistemic `transitionVerdict` (`verified_transition`, `precondition_blocked`, `verified_no_op`)
 //!   directly into exact `CuaActionFinality` tiers (`PredicateVerified` vs `DeltaObserved` vs `Aborted`).
 
+use crate::core::cua_batch_operation::{step_targets_raw_som_id_only, BatchOutcomeAccumulator};
 use crate::core::cua_factory::browser_factory::{BrowserCuaFactory, CuaOperationContext};
 use crate::core::cua_unified_orchestrator::CuaClaimGuard;
 use crate::core::tool_registry::ToolRegistry;
@@ -23,6 +24,7 @@ use crate::plumbing::titan_firewall::sha256_hex;
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 fn browser_surface_id(url: &str, fallback_win: &str) -> String {
     let clean = url.trim().split('#').next().unwrap_or("").trim();
@@ -330,6 +332,118 @@ impl ToolRegistry {
         self.claim_cua_mutating_action(act, &synth)
     }
 
+    /// Executes a `browser_use(action="batch" | "multi_step")` sequentially through the exact
+    /// per-step unified guard (`CuaSessionBridge` dedup, focus-trap containment, revision sync,
+    /// per-step settlement, and form-fact reconciliation) so:
+    /// 1. Individual clicks/fills prior to a batch deduplicate against steps inside the batch.
+    /// 2. Partial batch failures keep already-completed steps settled so retries NEVER double-run them!
+    async fn dispatch_browser_batch_unified(
+        &self,
+        args: &Map<String, Value>,
+        cwd: &Path,
+        cancel_token: Option<&CancellationToken>,
+    ) -> Result<(Value, bool), String> {
+        if BrowserCuaFactory::requires_mutation_guard("batch", args) {
+            if let Err(ownership_err) = self.validate_cua_claim_ownership_gates(
+                &self.cua_scope_key(),
+                &self.bot_owner_id(),
+                args,
+            ) {
+                return Ok((ownership_err, false));
+            }
+        }
+        let started = Instant::now();
+        let steps = args.get("steps").and_then(Value::as_array).cloned().unwrap_or_default();
+        let stop_on_missing = args.get("stop_on_missing").and_then(Value::as_bool).unwrap_or(true);
+        let stop_on_noop = args.get("stop_on_noop").and_then(Value::as_bool).unwrap_or(false);
+        let fast_batch = args.get("fast").and_then(Value::as_bool).unwrap_or(false)
+            || args.get("observe_after").or_else(|| args.get("observeAfter")).and_then(Value::as_bool) == Some(false);
+        let mut results: Vec<Value> = Vec::with_capacity(steps.len());
+        let mut completed = 0usize;
+        let mut dedup_skipped = 0usize;
+        let mut halted_reason: Option<String> = None;
+        let mut acc = BatchOutcomeAccumulator::default();
+        let mut any_mutated = false;
+
+        for (idx, item) in steps.iter().enumerate() {
+            if cancel_token.is_some_and(CancellationToken::is_cancelled) {
+                halted_reason = Some("cancelled".into());
+                break;
+            }
+            let Some(raw_obj) = item.as_object() else { break };
+            let mut step_obj = raw_obj.clone();
+            if fast_batch && idx + 1 < steps.len() && !step_obj.contains_key("observe_after") && !step_obj.contains_key("observeAfter") {
+                step_obj.insert("observe_after".into(), json!(false));
+            }
+            let step_act = step_obj.get("action").and_then(Value::as_str).unwrap_or("click").trim().to_ascii_lowercase();
+            if acc.som_ids_invalidated && step_targets_raw_som_id_only(&step_obj) {
+                halted_reason = Some(format!("CUA_BATCH_STALE_SOM_ID: step {idx} targets a numeric som_id after a prior step mutated the page/viewport; inspect latestSnapshot."));
+                results.push(json!({ "step": idx, "ok": false, "skipped": true, "error": halted_reason }));
+                break;
+            }
+            match Box::pin(self.dispatch_browser_use_unified(&step_obj, cwd, cancel_token)).await {
+                Ok((payload, step_mut)) => {
+                    any_mutated |= step_mut;
+                    if payload.get("deduplicated").and_then(Value::as_bool) == Some(true)
+                        && payload.get("ok").and_then(Value::as_bool) == Some(true)
+                    {
+                        dedup_skipped += 1;
+                        completed += 1;
+                        results.push(json!({ "step": idx, "kind": step_act, "ok": true, "deduplicated": true, "result": payload }));
+                        continue;
+                    }
+                    let blocked = matches!(
+                        payload.get("effect").and_then(Value::as_str),
+                        Some("ownership_rejected" | "focus_trap_blocked" | "reconciliation_required" | "short_circuited_in_progress")
+                    );
+                    if blocked {
+                        let reason = payload.get("message").and_then(Value::as_str).unwrap_or("batch step blocked").to_string();
+                        results.push(json!({ "step": idx, "kind": step_act, "ok": false, "result": payload }));
+                        halted_reason = Some(reason);
+                        break;
+                    }
+                    let halt = acc.record_step_and_check_halt(idx, &payload, stop_on_missing, stop_on_noop);
+                    let ok = halt.is_none();
+                    results.push(json!({ "step": idx, "kind": step_act, "ok": ok, "result": payload }));
+                    if let Some(reason) = halt {
+                        halted_reason = Some(reason);
+                        break;
+                    }
+                    completed += 1;
+                }
+                Err(err) => {
+                    results.push(json!({ "step": idx, "kind": step_act, "ok": false, "error": err }));
+                    halted_reason = Some(err);
+                    break;
+                }
+            }
+        }
+
+        let mut out = json!({
+            "ok": halted_reason.is_none(),
+            "action": "batch",
+            "totalSteps": steps.len(),
+            "completedSteps": completed,
+            "deduplicatedSteps": dedup_skipped,
+            "haltedReason": halted_reason,
+            "outcomeSummary": acc.summary_json(),
+            "elapsedMs": started.elapsed().as_millis() as u64,
+            "results": results
+        });
+        if let Some(snap) = acc.latest_snapshot {
+            if let Some(o) = out.as_object_mut() { o.insert("latestSnapshot".into(), snap); }
+        }
+        if halted_reason.is_none() && args.get("snapshot_after").and_then(Value::as_bool).unwrap_or(false) {
+            let mut snap_args = Map::new();
+            snap_args.insert("action".into(), json!("snapshot"));
+            snap_args.insert("max_elements".into(), json!(96));
+            if let Ok((snap, _)) = Box::pin(self.dispatch_browser_use_unified(&snap_args, cwd, cancel_token)).await {
+                if let Some(o) = out.as_object_mut() { o.insert("snapshot".into(), snap); }
+            }
+        }
+        Ok((out, any_mutated))
+    }
+
     /// Unified `browser_use` dispatcher wiring `CuaOperationFactory` directly into
     /// `CuaSessionBridge`, `CuaSnapshotLedger`, `CuaClaimGuard`, and `IProjectContextBridge`.
     pub(crate) async fn dispatch_browser_use_unified(
@@ -351,6 +465,10 @@ impl ToolRegistry {
 
         let op = BrowserCuaFactory::create(args);
         op.validate(args)?;
+
+        if matches!(act.as_str(), "batch" | "multi_step") {
+            return self.dispatch_browser_batch_unified(args, cwd, cancel_token).await;
+        }
 
         // Active Focus-Trap Containment Guard: prevents blind coordinate clicks outside an active
         // modal/ARIA dialog/popover unless caller explicitly opts into backdrop dismissal.
@@ -478,53 +596,7 @@ impl ToolRegistry {
         if let Some(g) = guard {
             let claim_id = g.claim().claim_id.clone();
             let scope_key = g.claim().scope_key.clone();
-            let status_str = payload.get("status").and_then(Value::as_str).unwrap_or("");
-            let is_missing_field = status_str == "MISSING_FIELD_DATA_REQUIRED"
-                || status_str == "MISSING_FIELD_USER_INPUT_REQUIRED";
-            let verdict = payload.get("transitionVerdict");
-            let v_status = verdict.and_then(|v| v.get("verificationStatus")).and_then(Value::as_str);
-            let signals_len = verdict
-                .and_then(|v| v.get("signals"))
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            let reason = verdict
-                .and_then(|v| v.get("reason"))
-                .and_then(Value::as_str)
-                .unwrap_or(&act);
-
-            let finality_label = if is_missing_field {
-                g.settle(false, 0, false, reason);
-                CuaActionFinality::Aborted.as_str()
-            } else {
-                match v_status {
-                    Some("verified_transition") => {
-                        g.settle(true, signals_len.max(1), true, reason);
-                        CuaActionFinality::PredicateVerified.as_str()
-                    }
-                    Some("precondition_blocked") => {
-                        g.settle(true, 1, false, reason);
-                        CuaActionFinality::DeltaObserved.as_str()
-                    }
-                    Some("verified_no_op") => {
-                        g.settle(false, 0, false, reason);
-                        CuaActionFinality::Aborted.as_str()
-                    }
-                    Some("inconclusive") => {
-                        g.settle_ambiguous(reason);
-                        CuaActionFinality::UnknownAmbiguous.as_str()
-                    }
-                    _ => {
-                        let ok = payload.get("ok").and_then(Value::as_bool).unwrap_or(true);
-                        if ok {
-                            g.settle(true, 1, false, reason);
-                            CuaActionFinality::DeltaObserved.as_str()
-                        } else {
-                            g.settle(false, 0, false, reason);
-                            CuaActionFinality::Aborted.as_str()
-                        }
-                    }
-                }
-            };
+            let finality_label = self.settle_cua_guard_from_payload(g, &payload, true, &act);
             if let Some(o) = payload.as_object_mut() {
                 o.insert(
                     "cuaSettlement".into(),

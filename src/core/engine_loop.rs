@@ -1,7 +1,6 @@
 // [LAYER: CORE]
 use crate::core::engine::AgentEngine;
 use crate::core::engine_loop_helpers::CiGateRoundAction;
-use crate::domain::compaction::CompactionPolicy;
 use crate::domain::interfaces::ILlmProvider;
 use crate::domain::pricing_and_taxonomy::{ProviderTokenUsage, CREDENTIAL_REJECTED_UNSENT_CODE};
 use crate::domain::profiles::CiGateReceipt;
@@ -457,18 +456,9 @@ impl AgentEngine {
                 completed_with_assistant_reply = true;
                 let mut sess = self.session.lock().unwrap_or_else(|e| e.into_inner());
                 sess.add_message(SessionMessage::new(Role::Assistant, final_response.clone()));
-                if sess.messages().len() > cfg.max_turns {
-                    let report = sess.compact_session(
-                        &self.compactor,
-                        &CompactionPolicy {
-                            max_messages: Some(cfg.max_turns),
-                            preserve_recent_turns: 4,
-                            ..Default::default()
-                        },
-                    );
-                    if report.compacted {
-                        last_compaction = Some(report);
-                    }
+                drop(sess);
+                if let Some(report) = self.maybe_compact_turn_exit(cfg, turn_num) {
+                    last_compaction = Some(report);
                 }
                 break;
             }

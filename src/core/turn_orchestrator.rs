@@ -3,12 +3,13 @@ use crate::core::engine::AgentEngine;
 use crate::core::session_store::SessionStore;
 use crate::domain::interfaces::{ILlmProvider, ProgressCallback};
 use crate::domain::pricing_and_taxonomy::{
-    compute_tenant_jittered_retry_delay_ms, prompt_has_error_signal,
+    compute_tenant_jittered_retry_delay_ms,
     resolve_compatible_fallback_model_with_catalog, BillingMetering, ErrorCategory, ErrorEnvelope,
     ProviderTokenUsage,
 };
 use crate::domain::provider_failover::{
-    is_synthetic_runtime_user_message, resolve_resilient_reasoning_effort,
+    is_routine_progressing_coding_followup, is_synthetic_runtime_user_message,
+    resolve_resilient_reasoning_effort, tool_message_has_real_error_signal,
 };
 use crate::domain::types::meow_schedule::OrchestrationMetrics;
 use crate::domain::types::messages::{Role, SessionMessage};
@@ -240,7 +241,13 @@ impl AgentEngine {
             .iter()
             .rev()
             .take(4)
-            .any(|m| m.role == Role::Tool && prompt_has_error_signal(&m.content));
+            .any(|m| {
+                m.role == Role::Tool
+                    && tool_message_has_real_error_signal(
+                        m.name.as_deref().unwrap_or(""),
+                        &m.content,
+                    )
+            });
         let had_liveness_or_recovery = messages_for_provider
             .iter()
             .rev()
@@ -250,7 +257,7 @@ impl AgentEngine {
                     && (m.content.starts_with("[LIVENESS GUARD")
                         || m.content.starts_with("[MEOW-JOY CI GATE"))
             });
-        let recent_cua_tools: Vec<(&str, &str)> = messages_for_provider
+        let recent_tools: Vec<(&str, &str)> = messages_for_provider
             .iter()
             .rev()
             .skip_while(|m| m.role == Role::User && is_synthetic_runtime_user_message(&m.content))
@@ -258,11 +265,11 @@ impl AgentEngine {
             .map(|m| (m.name.as_deref().unwrap_or(""), m.content.as_str()))
             .collect();
         let is_cua_operator = self.active_profile().id == "computer-use-operator";
-        let is_routine_cua = is_routine_progressing_cua_tool_slice(&recent_cua_tools)
+        let is_routine_cua = is_routine_progressing_cua_tool_slice(&recent_tools)
             || (is_cua_operator
                 && !has_err_sig
                 && !had_liveness_or_recovery
-                && recent_cua_tools.iter().all(|(_, content)| {
+                && recent_tools.iter().all(|(_, content)| {
                     let low = content.to_ascii_lowercase();
                     !low.contains("\"success\":false")
                         && !low.contains("\"ok\":false")
@@ -270,6 +277,14 @@ impl AgentEngine {
                         && !low.contains("stuck_guard")
                         && !low.contains("oscillation_guard")
                 }));
+        let is_routine_coding = !is_routine_cua
+            && is_routine_progressing_coding_followup(
+                latest_user,
+                round,
+                &recent_tools,
+                has_err_sig,
+                had_liveness_or_recovery,
+            );
         let active_prov_for_budget = turn_route
             .as_ref()
             .map(|(_, p, _)| p.as_str())
@@ -285,10 +300,11 @@ impl AgentEngine {
             crate::domain::types::messages::estimate_messages_tokens(messages_for_provider),
         );
         let ctx_util_pct = round_budget.utilization_pct(used_prompt_tokens);
+        let effective_round = if is_routine_coding { 1 } else { round };
         let effective_reasoning = Some(resolve_resilient_reasoning_effort(
             cfg.reasoning_effort.as_deref(),
             latest_user,
-            round,
+            effective_round,
             has_err_sig,
             is_routine_cua,
             ctx_util_pct,

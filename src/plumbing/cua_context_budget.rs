@@ -97,15 +97,38 @@ pub fn project_cua_tool_output_for_wire(tool_name: &str, raw: &Value) -> Value {
 
     let mut out = obj.clone();
 
-    // 1. Drop verbose debug/telemetry structures that waste tokens without helping target selection.
+    // 1. Drop verbose debug/telemetry & nominal constant permission structures that waste tokens
+    //    on every CUA round without helping target selection.
     out.remove("stateFingerprint");
     out.remove("timingMs");
     out.remove("visitedNodes");
+    out.remove("timestampMs");
+    out.remove("visionDetail");
+    if out.get("elementsComplete").and_then(Value::as_bool) == Some(true) {
+        out.remove("elementsComplete");
+    }
     if out.get("ok").and_then(Value::as_bool) == Some(true)
         || out.get("connected").and_then(Value::as_bool) == Some(true)
     {
         out.remove("cdpDiagnostic");
         out.remove("dispatch");
+        if out.get("axTrusted").and_then(Value::as_bool) == Some(true) {
+            out.remove("axTrusted");
+        }
+        if out.get("postEventAuthorized").and_then(Value::as_bool) == Some(true) {
+            out.remove("postEventAuthorized");
+        }
+        if out.get("screenCaptureAuthorized").and_then(Value::as_bool) == Some(true) {
+            out.remove("screenCaptureAuthorized");
+        }
+        if out
+            .get("tccPreflight")
+            .and_then(|t| t.get("allGranted"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            out.remove("tccPreflight");
+        }
     }
 
     // 2. Compact 17-field efficiency histogram: keep only actionable stall/efficiency signals.
@@ -261,8 +284,25 @@ fn compact_interactive_element(el: &mut Value) {
     if m.get("enabled").and_then(Value::as_bool) == Some(true) {
         m.remove("enabled");
     }
-    if m.get("value").and_then(Value::as_str).is_some_and(str::is_empty) {
-        m.remove("value");
+    for false_key in ["disabled", "selected", "expanded", "required", "readonly"] {
+        if m.get(false_key).and_then(Value::as_bool) == Some(false) {
+            m.remove(false_key);
+        }
+    }
+    for empty_key in ["value", "placeholder", "description", "ariaDescription"] {
+        if m.get(empty_key)
+            .is_some_and(|v| v.is_null() || v.as_str().is_some_and(str::is_empty))
+        {
+            m.remove(empty_key);
+        }
+    }
+    if let Some(lbl) = m.get_mut("label") {
+        if let Some(s) = lbl.as_str() {
+            if s.len() > 160 {
+                let prefix = safe_utf8_prefix(s, 156);
+                *lbl = Value::String(format!("{prefix}..."));
+            }
+        }
     }
     if m.get("checked").and_then(Value::as_bool) == Some(false) {
         let role = m.get("role").and_then(Value::as_str).unwrap_or("");
@@ -356,7 +396,7 @@ pub fn prune_older_base64_screenshots_with_hysteresis(
     crate::plumbing::cua_hardening::prune_older_base64_screenshots(contents, keep_recent)
 }
 
-fn fold_cua_payload_in_place(val: &mut Value) -> bool {
+pub(crate) fn fold_cua_payload_in_place(val: &mut Value) -> bool {
     let target = if val.get("output").is_some_and(Value::is_object) {
         val.get_mut("output")
     } else if val.is_object() {

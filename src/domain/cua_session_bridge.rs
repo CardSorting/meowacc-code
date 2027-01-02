@@ -10,8 +10,9 @@
 
 use crate::domain::types::cua_lease_types::CuaExecutionLease;
 use crate::domain::types::cua_settlement_types::{
-    compute_cua_fact_manifest_hash, compute_cua_finality_seal_with_facts, compute_cua_receipt_hash,
-    format_cua_scope_delta, normalize_cua_action_signature, normalize_cua_fact_key,
+    compute_cua_fact_manifest_hash, compute_cua_finality_seal_with_facts,
+    compute_cua_payload_digest, compute_cua_receipt_hash, format_cua_scope_delta,
+    normalize_cua_action_signature_with_digest, normalize_cua_fact_key,
     verify_cua_settlement_chain_strict, CuaActionClaim, CuaActionFinality, CuaClaimDisposition,
     CuaKnowledgeStatus, CuaReconciledFact, CuaSettlementKind, CuaSettlementReceipt,
     CUA_GENESIS_RECEIPT_HASH, MAX_CUA_CLAIMS_PER_SCOPE, MAX_CUA_FACTS_PER_SCOPE,
@@ -99,13 +100,14 @@ impl CuaSessionBridge {
         Self { scopes }
     }
 
-    pub fn export_scopes(&self) -> BTreeMap<String, CuaScopeLedger> {
-        self.scopes.clone()
+    pub fn export_scopes(&self) -> BTreeMap<String, CuaScopeLedger> { self.scopes.clone() }
+    pub fn scopes_ref(&self) -> &BTreeMap<String, CuaScopeLedger> { &self.scopes }
+    pub fn state_mutation_fingerprint(&self) -> u64 {
+        self.scopes.values().fold(self.scopes.len() as u64, |acc, s| {
+            acc.rotate_left(7) ^ s.epoch ^ s.next_receipt_seq.rotate_left(19) ^ s.dedup_hits_saved.rotate_left(31) ^ s.updated_at_ms
+        })
     }
-
-    pub fn scope_count(&self) -> usize {
-        self.scopes.len()
-    }
+    pub fn scope_count(&self) -> usize { self.scopes.len() }
 
     /// Sweeps orphaned `"project:<id>"` and `"direct:<key>"` scopes no longer present in active
     /// Studio Projects or Direct Chat sessions (always preserving `"workspace:global"`).
@@ -332,89 +334,46 @@ impl CuaSessionBridge {
     /// Deterministic anti-duplicate / anti-triple-work admission gate for mutating CUA actions.
     #[allow(clippy::too_many_arguments)]
     pub fn claim_or_dedup_action(
-        &mut self,
-        scope_key: &str,
-        owner_bot_id: &str,
-        action_name: &str,
-        app_name: &str,
-        window_id: &str,
-        target_key: &str,
-        payload_text: Option<&str>,
-        ui_tree_revision: u64,
-        allow_duplicate: bool,
-        now_ms: u64,
+        &mut self, scope_key: &str, owner_bot_id: &str, action_name: &str, app_name: &str,
+        window_id: &str, target_key: &str, payload_text: Option<&str>, ui_tree_revision: u64,
+        allow_duplicate: bool, now_ms: u64,
     ) -> CuaClaimDisposition {
-        let sig = normalize_cua_action_signature(
-            app_name,
-            window_id,
-            action_name,
-            target_key,
-            payload_text,
-            ui_tree_revision,
+        let payload_digest = compute_cua_payload_digest(payload_text);
+        let sig = normalize_cua_action_signature_with_digest(
+            app_name, window_id, action_name, target_key, &payload_digest, ui_tree_revision,
         );
         let clean_owner = clip(owner_bot_id, 64);
         let ledger = self.scope_mut(scope_key, now_ms);
 
         if !allow_duplicate {
-            // 1. Refuse blind replay of unresolved UnknownAmbiguous outcomes until state is inspected!
             if let Some(ambig) = ledger.claims.iter().rev().find(|c| {
-                !c.in_progress
-                    && c.action_signature == sig
-                    && c.finality.requires_reconciliation_before_retry()
+                !c.in_progress && c.action_signature == sig && c.finality.requires_reconciliation_before_retry()
             }) {
                 let hit = ambig.clone();
                 ledger.updated_at_ms = now_ms;
                 return CuaClaimDisposition::AmbiguousNeedsReconciliation(hit);
             }
 
-            // 2. Short-circuit if an authoritative settled claim already satisfied this exact action+revision.
             if let Some(existing) = ledger.claims.iter().rev().find(|c| {
                 !c.in_progress
-                    && c.action_signature == sig
+                    && (c.action_signature == sig
+                        || (!c.post_action_signature.is_empty() && c.post_action_signature == sig))
                     && c.finality.blocks_duplicate_work()
             }) {
                 let hit = existing.clone();
                 ledger.dedup_hits_saved = ledger.dedup_hits_saved.saturating_add(1);
                 ledger.updated_at_ms = now_ms;
-                Self::push_receipt(
-                    ledger,
-                    CuaSettlementKind::DedupShortCircuited,
-                    &sig,
-                    Some(hit.claim_id.clone()),
-                    &clean_owner,
-                    hit.fencing_epoch,
-                    ui_tree_revision,
-                    hit.finality,
-                    &format!("Prevented duplicate '{}' on '{}'", hit.action_name, hit.target_key),
-                    now_ms,
-                );
+                Self::push_receipt(ledger, CuaSettlementKind::DedupShortCircuited, &sig, Some(hit.claim_id.clone()), &clean_owner, hit.fencing_epoch, ui_tree_revision, hit.finality, &format!("Prevented duplicate '{}' on '{}'", hit.action_name, hit.target_key), now_ms);
                 return CuaClaimDisposition::AlreadySettled(hit);
             }
 
-            // 2. Short-circuit if a sibling bot/turn is actively executing this exact action (non-stale).
             if let Some(active) = ledger.claims.iter().rev().find(|c| {
-                c.in_progress
-                    && c.action_signature == sig
-                    && now_ms.saturating_sub(c.updated_at_ms) < STALE_CUA_CLAIM_MS
+                c.in_progress && c.action_signature == sig && now_ms.saturating_sub(c.updated_at_ms) < STALE_CUA_CLAIM_MS
             }) {
                 let hit = active.clone();
                 ledger.dedup_hits_saved = ledger.dedup_hits_saved.saturating_add(1);
                 ledger.updated_at_ms = now_ms;
-                Self::push_receipt(
-                    ledger,
-                    CuaSettlementKind::DedupShortCircuited,
-                    &sig,
-                    Some(hit.claim_id.clone()),
-                    &clean_owner,
-                    hit.fencing_epoch,
-                    ui_tree_revision,
-                    hit.finality,
-                    &format!(
-                        "Prevented concurrent duplicate '{}' already owned by '{}'",
-                        hit.action_name, hit.owner_bot_id
-                    ),
-                    now_ms,
-                );
+                Self::push_receipt(ledger, CuaSettlementKind::DedupShortCircuited, &sig, Some(hit.claim_id.clone()), &clean_owner, hit.fencing_epoch, ui_tree_revision, hit.finality, &format!("Prevented concurrent duplicate '{}' already owned by '{}'", hit.action_name, hit.owner_bot_id), now_ms);
                 return CuaClaimDisposition::AlreadyInProgress(hit);
             }
         }
@@ -439,6 +398,8 @@ impl CuaSessionBridge {
             in_progress: true,
             delta_count: 0,
             summary: String::new(),
+            payload_digest,
+            post_action_signature: String::new(),
             evidence_hash: None,
             settled_epoch: 0,
             claimed_at_ms: now_ms,
@@ -515,6 +476,12 @@ impl CuaSessionBridge {
         ledger.claims[idx].finality = finality;
         ledger.claims[idx].delta_count = delta_count;
         ledger.claims[idx].summary = clip(summary, 200);
+        if finality.blocks_duplicate_work() && post_ui_tree_revision != ledger.claims[idx].ui_tree_revision {
+            let c = &ledger.claims[idx];
+            ledger.claims[idx].post_action_signature = normalize_cua_action_signature_with_digest(
+                &c.app_name, &c.window_id, &c.action_name, &c.target_key, &c.payload_digest, post_ui_tree_revision,
+            );
+        }
         ledger.claims[idx].settled_epoch = ledger.epoch;
         ledger.claims[idx].updated_at_ms = now_ms;
         let settled = ledger.claims[idx].clone();

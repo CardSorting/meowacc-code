@@ -194,7 +194,7 @@ impl EphemeralTraceNursery {
         to_toss
     }
 
-    /// Tosses ALL currently live raw ephemeral entries immediately (e.g. on turn end or memory pressure)
+    /// Tosses ALL currently live raw ephemeral entries immediately (e.g. during compaction)
     /// while preserving the tiny fast-digest strip so the next turn starts cleanly without recalls.
     pub fn drain_all_raw(&mut self) -> Vec<(String, String)> {
         let mut to_toss = Vec::with_capacity(self.raw_entries.len());
@@ -205,6 +205,35 @@ impl EphemeralTraceNursery {
             to_toss.push((entry.tool_call_id, entry.compact_envelope));
         }
         self.active_raw_bytes = 0;
+        to_toss
+    }
+
+    /// KV-cache-safe turn-boundary drain: reclaims CUA sensory traces, oversized probes
+    /// (`>= min_toss_bytes`), and excess entries above `pressure_bytes` while keeping compact
+    /// coding probes (`list_dir`, `grep_search`, `find_files`, `search_symbols`) byte-immutable
+    /// in `SessionStore.messages` so Turn 2+ reuses Turn 1's entire provider KV prefix!
+    pub fn drain_kv_safe_turn_exit(
+        &mut self,
+        min_toss_bytes: usize,
+        pressure_bytes: usize,
+    ) -> Vec<(String, String)> {
+        let mut to_toss = Vec::new();
+        let mut kept = VecDeque::with_capacity(self.raw_entries.len());
+        while let Some(entry) = self.raw_entries.pop_front() {
+            let is_cua = crate::plumbing::cua_context_budget::is_cua_wire_tool(&entry.tool_name);
+            let must_toss =
+                is_cua || entry.raw_bytes >= min_toss_bytes || self.active_raw_bytes > pressure_bytes;
+            if must_toss {
+                self.active_raw_bytes = self.active_raw_bytes.saturating_sub(entry.raw_bytes);
+                let saved = entry.raw_bytes.saturating_sub(entry.compact_envelope.len());
+                self.total_bytes_reclaimed = self.total_bytes_reclaimed.saturating_add(saved as u64);
+                self.total_tossed = self.total_tossed.saturating_add(1);
+                to_toss.push((entry.tool_call_id, entry.compact_envelope));
+            } else {
+                kept.push_back(entry);
+            }
+        }
+        self.raw_entries = kept;
         to_toss
     }
 
